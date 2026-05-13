@@ -36,7 +36,7 @@ struct RecordingPanel: View {
                 }
             }
 
-            LabeledContent("Double-tap window") {
+            LabeledContent("双击时间窗口") {
                 HStack {
                     Slider(value: Binding(
                         get: { appState.config.hotkey.doubleTapThreshold },
@@ -49,11 +49,11 @@ struct RecordingPanel: View {
                         .monoStat(width: 48)
                 }
             }
-            .help("Maximum time between two taps to register as a double-tap. Anything longer becomes hold-to-record.")
+            .help("两次按键之间允许的最长间隔。超过这个时间就会被当成长按录音。")
 
             RestartNote()
         } header: {
-            SettingsSectionHeader(symbol: "hand.tap.fill", title: "Trigger", description: "Press to start. Press again, or release in hold mode, to stop.")
+            SettingsSectionHeader(symbol: "hand.tap.fill", title: "触发方式", description: "按一下开始录音，再按一次结束；如果使用长按模式，松开时结束。")
         }
     }
 
@@ -61,49 +61,34 @@ struct RecordingPanel: View {
 
     private var audioSection: some View {
         Section {
-            Toggle("Voice activity detection", isOn: Binding(
+            Toggle("启用语音活动检测", isOn: Binding(
                 get: { appState.config.audio.vadEnabled },
                 set: { newValue in
                     appState.config.audio.vadEnabled = newValue
                     appState.ipcClient?.sendConfigUpdate(section: "audio", key: "vad_enabled", value: newValue)
                 }
             ))
-            .help("Detects speech and trims silence using adaptive RMS thresholding.")
+            .help("使用自适应 RMS 阈值检测语音，并裁掉前后静音。")
 
-            Toggle("Noise reduction", isOn: Binding(
+            Toggle("启用降噪", isOn: Binding(
                 get: { appState.config.audio.noiseReduction },
                 set: { newValue in
                     appState.config.audio.noiseReduction = newValue
                     appState.ipcClient?.sendConfigUpdate(section: "audio", key: "noise_reduction", value: newValue)
                 }
             ))
-            .help("Spectral gating to reduce constant background noise.")
+            .help("用频谱门限法压低持续性的背景噪声。")
 
-            Toggle("Normalize volume", isOn: Binding(
+            Toggle("音量归一化", isOn: Binding(
                 get: { appState.config.audio.normalizeAudio },
                 set: { newValue in
                     appState.config.audio.normalizeAudio = newValue
                     appState.ipcClient?.sendConfigUpdate(section: "audio", key: "normalize_audio", value: newValue)
                 }
             ))
-            .help("Brings each recording to a consistent loudness so quiet speech transcribes as well as loud.")
-
-            LabeledContent("Pre-buffer") {
-                HStack {
-                    Slider(value: Binding(
-                        get: { appState.config.audio.preBuffer },
-                        set: { newValue in
-                            appState.config.audio.preBuffer = newValue
-                            appState.ipcClient?.sendConfigUpdate(section: "audio", key: "pre_buffer", value: newValue)
-                        }
-                    ), in: 0...1, step: 0.05)
-                    Text(String(format: "%.2fs", appState.config.audio.preBuffer))
-                        .monoStat(width: 48)
-                }
-            }
-            .help("Audio captured before you press the hotkey, so the start of your speech is never cut off. 0 disables.")
+            .help("把每段录音拉到相近响度，避免小声说话时识别效果变差。")
         } header: {
-            SettingsSectionHeader(symbol: "waveform.path", title: "Audio cleanup", description: "Pre-processing applied before the engine sees the audio.")
+            SettingsSectionHeader(symbol: "waveform.path", title: "音频预处理", description: "在模型识别之前先做的音频处理。")
         }
     }
 
@@ -111,7 +96,7 @@ struct RecordingPanel: View {
 
     private var durationSection: some View {
         Section {
-            LabeledContent("Min duration") {
+            LabeledContent("最短时长") {
                 HStack {
                     Slider(value: Binding(
                         get: { appState.config.audio.minDuration },
@@ -124,9 +109,9 @@ struct RecordingPanel: View {
                         .monoStat(width: 44)
                 }
             }
-            .help("Recordings shorter than this are discarded as accidental taps.")
+            .help("短于这个时长的录音会被当成误触丢弃。")
 
-            LabeledContent("Min RMS level") {
+            LabeledContent("最小 RMS 音量") {
                 HStack {
                     Slider(value: Binding(
                         get: { appState.config.audio.minRms },
@@ -139,10 +124,10 @@ struct RecordingPanel: View {
                         .monoStat(width: 48)
                 }
             }
-            .help("Recordings quieter than this are discarded. Raise if ambient noise triggers false positives.")
+            .help("低于这个音量阈值的录音会被丢弃。环境噪声容易误触时可以适当调高。")
 
             Stepper(
-                "Max duration: \(appState.config.audio.maxDuration == 0 ? "unlimited" : "\(appState.config.audio.maxDuration)s")",
+                "最长时长：\(appState.config.audio.maxDuration == 0 ? "不限" : "\(appState.config.audio.maxDuration) 秒")",
                 value: Binding(
                     get: { appState.config.audio.maxDuration },
                     set: { v in
@@ -152,9 +137,9 @@ struct RecordingPanel: View {
                 ),
                 in: 0...600, step: 30
             )
-            .help("Recording stops automatically after this many seconds. 0 means unlimited.")
+            .help("录音超过这个时长会自动停止。0 表示不限。")
         } header: {
-            SettingsSectionHeader(symbol: "ruler", title: "Duration limits", description: "Guards against accidental taps and runaway sessions.")
+            SettingsSectionHeader(symbol: "ruler", title: "时长限制", description: "避免误触和忘记结束录音导致的超长会话。")
         }
     }
 }
@@ -171,18 +156,18 @@ private struct HotkeyOption {
     }
 
     static let grouped: [Group] = [
-        Group(section: "Modifier keys", options: [
-            HotkeyOption(label: "Right Option (⌥)",  tag: "alt_r"),
-            HotkeyOption(label: "Left Option (⌥)",   tag: "alt_l"),
-            HotkeyOption(label: "Right Control (⌃)", tag: "ctrl_r"),
-            HotkeyOption(label: "Left Control (⌃)",  tag: "ctrl_l"),
-            HotkeyOption(label: "Right Command (⌘)", tag: "cmd_r"),
-            HotkeyOption(label: "Left Command (⌘)",  tag: "cmd_l"),
-            HotkeyOption(label: "Right Shift (⇧)",   tag: "shift_r"),
-            HotkeyOption(label: "Left Shift (⇧)",    tag: "shift_l"),
+        Group(section: "修饰键", options: [
+            HotkeyOption(label: "右 Option (⌥)",  tag: "alt_r"),
+            HotkeyOption(label: "左 Option (⌥)",   tag: "alt_l"),
+            HotkeyOption(label: "右 Control (⌃)", tag: "ctrl_r"),
+            HotkeyOption(label: "左 Control (⌃)",  tag: "ctrl_l"),
+            HotkeyOption(label: "右 Command (⌘)", tag: "cmd_r"),
+            HotkeyOption(label: "左 Command (⌘)",  tag: "cmd_l"),
+            HotkeyOption(label: "右 Shift (⇧)",   tag: "shift_r"),
+            HotkeyOption(label: "左 Shift (⇧)",    tag: "shift_l"),
             HotkeyOption(label: "Caps Lock",         tag: "caps_lock"),
         ]),
-        Group(section: "Function keys", options: (1...12).map { n in
+        Group(section: "功能键", options: (1...12).map { n in
             HotkeyOption(label: "F\(n)", tag: "f\(n)")
         }),
     ]

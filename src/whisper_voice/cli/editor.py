@@ -37,29 +37,24 @@ def _interactive_config() -> None:
         {"type": "choice",  "label": "Hotkey",          "section": "hotkey",        "key": "key",                    "value": _get("hotkey", "key", "alt_r"),                         "options": ["alt_r","alt_l","ctrl_r","ctrl_l","cmd_r","cmd_l","shift_r","shift_l","caps_lock"]},
         {"type": "float",   "label": "Double-tap",       "section": "hotkey",        "key": "double_tap_threshold",   "value": _get("hotkey", "double_tap_threshold", 0.4),            "hint": "sec"},
         {"type": "header",  "label": "Transcription"},
-        {"type": "choice",  "label": "Engine",           "section": "transcription", "key": "engine",                 "value": _get("transcription", "engine", "qwen3_asr"),           "options": ["qwen3_asr", "whisperkit"]},
-        {"type": "string",  "label": "Language",         "section": "qwen3_asr",     "key": "language",               "value": _get("qwen3_asr", "language", "auto"),                  "hint": "en  fa  auto"},
-        {"type": "header",  "label": "Grammar"},
-        {"type": "bool",    "label": "Enabled",          "section": "grammar",       "key": "enabled",                "value": _get("grammar", "enabled", False)},
-        {"type": "choice",  "label": "Backend",          "section": "grammar",       "key": "backend",                "value": _get("grammar", "backend", "apple_intelligence"),       "options": ["apple_intelligence", "ollama", "lm_studio"]},
-        {"type": "header",  "label": "Text to Speech"},
-        {"type": "bool",    "label": "Enabled",          "section": "tts",           "key": "enabled",                "value": _get("tts", "enabled", True)},
-        {"type": "string",  "label": "Voice",            "section": "kokoro_tts",    "key": "voice",                  "value": _get("kokoro_tts", "voice", "af_sky"),                  "hint": "af_sky  bf_emma  am_adam"},
-        {"type": "string",  "label": "Shortcut",         "section": "tts",           "key": "speak_shortcut",         "value": _get("tts", "speak_shortcut", "alt+t")},
+        {"type": "string",  "label": "Model path",       "section": "qwen3_asr_zh",  "key": "model_path",             "value": _get("qwen3_asr_zh", "model_path", "~/.whisper/models/qwen3-asr-1.7b-4bit")},
+        {"type": "string",  "label": "Language",         "section": "qwen3_asr_zh",  "key": "language",               "value": _get("qwen3_asr_zh", "language", "zh"),                 "hint": "zh"},
+        {"type": "int",     "label": "Unload after",     "section": "qwen3_asr_zh",  "key": "idle_unload_minutes",    "value": _get("qwen3_asr_zh", "idle_unload_minutes", 5),         "hint": "min (0=off)"},
+        {"type": "header",  "label": "Cleanup"},
+        {"type": "bool",    "label": "Enabled",          "section": "text_enhancement", "key": "enabled",             "value": _get("text_enhancement", "enabled", True)},
+        {"type": "string",  "label": "Model path",       "section": "text_enhancement", "key": "model_path",          "value": _get("text_enhancement", "model_path", "~/.whisper/models/gemma-4-e2b-4bit")},
+        {"type": "int",     "label": "Unload after",     "section": "text_enhancement", "key": "idle_unload_minutes", "value": _get("text_enhancement", "idle_unload_minutes", 1),     "hint": "min (0=off)"},
         {"type": "header",  "label": "UI"},
         {"type": "bool",    "label": "Auto-paste",       "section": "ui",            "key": "auto_paste",             "value": _get("ui", "auto_paste", False)},
         {"type": "bool",    "label": "Overlay",          "section": "ui",            "key": "show_overlay",           "value": _get("ui", "show_overlay", True)},
         {"type": "bool",    "label": "Sounds",           "section": "ui",            "key": "sounds_enabled",         "value": _get("ui", "sounds_enabled", True)},
         {"type": "bool",    "label": "Notifications",    "section": "ui",            "key": "notifications_enabled",  "value": _get("ui", "notifications_enabled", False)},
-        {"type": "header",  "label": "Shortcuts"},
-        {"type": "bool",    "label": "Enabled",          "section": "shortcuts",     "key": "enabled",                "value": _get("shortcuts", "enabled", True)},
         {"type": "header",  "label": "Replacements"},
         {"type": "bool",    "label": "Enabled",          "section": "replacements",  "key": "enabled",                "value": _get("replacements", "enabled", False)},
         {"type": "header",  "label": "Audio"},
         {"type": "bool",    "label": "VAD",              "section": "audio",         "key": "vad_enabled",            "value": _get("audio", "vad_enabled", True)},
         {"type": "bool",    "label": "Noise reduction",  "section": "audio",         "key": "noise_reduction",        "value": _get("audio", "noise_reduction", True)},
         {"type": "bool",    "label": "Normalize",        "section": "audio",         "key": "normalize_audio",        "value": _get("audio", "normalize_audio", True)},
-        {"type": "float",   "label": "Pre-buffer",       "section": "audio",         "key": "pre_buffer",             "value": _get("audio", "pre_buffer", 0.0),                       "hint": "sec  0=off"},
     ]
 
     selectable = [i for i, it in enumerate(ITEMS) if it["type"] != "header"]
@@ -275,13 +270,13 @@ def cmd_config(args: list):
             except Exception as e:
                 print(f"{C_RED}Error reading config: {e}{C_RESET}", file=sys.stderr)
                 return
-            engine = data.get("transcription", {}).get("engine", "qwen3_asr")
-            language = data.get(engine, {}).get("language", "auto")
+            engine = data.get("transcription", {}).get("engine", "qwen3_asr_zh")
+            language = data.get("qwen3_asr_zh", {}).get("language", "zh")
+            cleanup_enabled = data.get("text_enhancement", {}).get("enabled", True)
             def _on_off(v): return f"{C_GREEN}on{C_RESET}" if v else f"{C_DIM}off{C_RESET}"
             print()
             print(f"  {C_DIM}Engine{C_RESET}      {C_GREEN}{engine}{C_RESET}  {C_DIM}({language}){C_RESET}")
-            print(f"  {C_DIM}Grammar{C_RESET}     {_on_off(data.get('grammar',{}).get('enabled',False))}  {C_DIM}{data.get('grammar',{}).get('backend','')}{C_RESET}")
-            print(f"  {C_DIM}TTS{C_RESET}         {_on_off(data.get('tts',{}).get('enabled',True))}  {C_DIM}{data.get('kokoro_tts',{}).get('voice','af_sky')}{C_RESET}")
+            print(f"  {C_DIM}Cleanup{C_RESET}     {_on_off(cleanup_enabled)}  {C_DIM}local_gemma{C_RESET}")
             print(f"  {C_DIM}Hotkey{C_RESET}      {data.get('hotkey',{}).get('key','alt_r').replace('_',' ')}")
             print()
             print(f"  {C_DIM}{config_path}{C_RESET}")

@@ -128,8 +128,7 @@ def cmd_doctor(args: list):
 
     # 3. Core Python packages
     missing_pkgs = []
-    for pkg in ["sounddevice", "numpy", "pynput", "parakeet_mlx", "qwen3_asr_mlx",
-                "kokoro_mlx", "requests", "soundfile", "misaki"]:
+    for pkg in ["sounddevice", "numpy", "pynput", "requests", "soundfile", "mlx_audio", "mlx_vlm"]:
         try:
             __import__(pkg)
         except ImportError:
@@ -146,9 +145,7 @@ def cmd_doctor(args: list):
         _doctor_fail(f"Missing packages: {', '.join(missing_pkgs)}", hint)
         if fix and install_method == INSTALL_SOURCE:
             project_root = Path(__file__).resolve().parents[3]
-            macos_major = _get_macos_major()
-            extras = "[apple-intelligence]" if macos_major and macos_major >= 15 else ""
-            install_path = str(project_root) + extras
+            install_path = str(project_root)
             _doctor_fixing(f"pip install -e {install_path}")
             result = subprocess.run(
                 [python, "-m", "pip", "install", "-e", install_path],
@@ -162,171 +159,21 @@ def cmd_doctor(args: list):
         elif install_method != INSTALL_BREW:
             core_ok = False
 
-    # 4. ffmpeg (required by parakeet-mlx for audio decoding)
-    ffmpeg_found = shutil.which("ffmpeg") is not None
-    if ffmpeg_found:
-        _doctor_pass("ffmpeg")
-    else:
-        hint = "Run: brew install ffmpeg" if not fix else ""
-        _doctor_fail("ffmpeg not installed", hint)
-        if fix:
-            _doctor_fixing("brew install ffmpeg")
-            result = subprocess.run(["brew", "install", "ffmpeg"], capture_output=True)
-            if result.returncode == 0:
-                _doctor_pass("ffmpeg installed")
-            else:
-                _doctor_fail("brew install ffmpeg failed")
-                core_ok = False
-        else:
-            core_ok = False
-
-    # 5. espeak-ng
-    espeak_found = shutil.which("espeak-ng") is not None
-    if not espeak_found:
-        # Check via brew even if not on PATH
-        try:
-            result = subprocess.run(["brew", "list", "espeak-ng"], capture_output=True)
-            espeak_found = result.returncode == 0
-        except Exception:
-            pass
-    if espeak_found:
-        _doctor_pass("espeak-ng")
-    else:
-        hint = "Run: brew install espeak-ng" if not fix else ""
-        _doctor_fail("espeak-ng not installed", hint)
-        if fix:
-            _doctor_fixing("brew install espeak-ng")
-            result = subprocess.run(["brew", "install", "espeak-ng"], capture_output=True)
-            if result.returncode == 0:
-                _doctor_pass("espeak-ng installed")
-            else:
-                _doctor_fail("brew install espeak-ng failed")
-                core_ok = False
-        else:
-            core_ok = False
-
-    # 6. spaCy model (only required when TTS is enabled)
+    # 4. Active Qwen ASR model path only. Lite build always uses qwen3_asr_zh.
     try:
         from whisper_voice.config import load_config
-        tts_enabled = load_config().tts.enabled
+        active_model_path = Path(load_config().qwen3_asr_zh.model_path).expanduser()
     except Exception:
-        tts_enabled = False
+        active_model_path = MODEL_DIR / "qwen3-asr-1.7b-4bit"
 
-    if tts_enabled:
-        spacy_ok = False
-        try:
-            result = subprocess.run(
-                [python, "-c", "import spacy; spacy.load('en_core_web_sm')"],
-                capture_output=True, timeout=15,
-            )
-            spacy_ok = result.returncode == 0
-        except Exception:
-            pass
-        if spacy_ok:
-            _doctor_pass("spaCy model (en_core_web_sm)")
-        else:
-            hint = "Run: python -m spacy download en_core_web_sm" if not fix else ""
-            _doctor_fail("spaCy model en_core_web_sm not found", hint)
-            if fix:
-                _doctor_fixing("python -m spacy download en_core_web_sm")
-                result = subprocess.run(
-                    [python, "-m", "spacy", "download", "en_core_web_sm"],
-                    capture_output=True,
-                )
-                if result.returncode == 0:
-                    _doctor_pass("spaCy model installed")
-                else:
-                    _doctor_fail("spaCy model download failed")
-                    core_ok = False
-            else:
-                core_ok = False
+    if active_model_path.is_dir():
+        _doctor_pass("Qwen3-ASR model path")
     else:
-        _doctor_info("spaCy model (TTS disabled, not required)")
+        hint = "Place your local Qwen model at the configured path" if not fix else ""
+        _doctor_fail(f"Qwen3-ASR model not found: {active_model_path}", hint)
+        core_ok = False
 
-    # 7. Active transcription model only. Users who switch engines later
-    # download + warm on that engine's first call (lazy-loaded).
-    try:
-        from whisper_voice.config import load_config
-        active_engine = load_config().transcription.engine
-    except Exception:
-        active_engine = "parakeet_v3"
-
-    engine_model_map = {
-        "parakeet_v3": (
-            "Parakeet-TDT v3",
-            "models--mlx-community--parakeet-tdt-0.6b-v3",
-            "from parakeet_mlx import from_pretrained; "
-            "from_pretrained('mlx-community/parakeet-tdt-0.6b-v3')",
-        ),
-        "qwen3_asr": (
-            "Qwen3-ASR",
-            "models--mlx-community--Qwen3-ASR-1.7B-bf16",
-            "from qwen3_asr_mlx import Qwen3ASR; "
-            "Qwen3ASR.from_pretrained('mlx-community/Qwen3-ASR-1.7B-bf16')",
-        ),
-    }
-
-    if active_engine in engine_model_map:
-        label, dir_name, fetch_cmd = engine_model_map[active_engine]
-        model_path = MODEL_DIR / dir_name
-        if model_path.is_dir():
-            _doctor_pass(f"{label} model (active engine)")
-        else:
-            hint = "Run: wh doctor --fix" if not fix else ""
-            _doctor_fail(f"{label} model not found", hint)
-            if fix:
-                _doctor_fixing(f"Downloading {label} model...")
-                MODEL_DIR.mkdir(parents=True, exist_ok=True)
-                model_env = os.environ.copy()
-                model_env["HF_HUB_CACHE"] = str(MODEL_DIR)
-                model_env["HF_HUB_DISABLE_TELEMETRY"] = "1"
-                model_env["HF_HUB_OFFLINE"] = "0"
-                result = subprocess.run(
-                    [python, "-c", fetch_cmd],
-                    env=model_env, capture_output=True, timeout=600,
-                )
-                if result.returncode == 0:
-                    _doctor_pass(f"{label} model downloaded")
-                else:
-                    _doctor_fail(f"{label} model download failed")
-                    core_ok = False
-            else:
-                core_ok = False
-    else:
-        _doctor_info(f"Active engine '{active_engine}' manages its own model")
-
-    # 8. Kokoro TTS model (only required when TTS is enabled)
-    if tts_enabled:
-        kokoro_model_dir = MODEL_DIR / "models--mlx-community--Kokoro-82M-bf16"
-        if kokoro_model_dir.is_dir():
-            _doctor_pass("Kokoro TTS model")
-        else:
-            hint = "Run: wh doctor --fix" if not fix else ""
-            _doctor_fail("Kokoro TTS model not found", hint)
-            if fix:
-                _doctor_fixing("Downloading Kokoro TTS model...")
-                MODEL_DIR.mkdir(parents=True, exist_ok=True)
-                model_env = os.environ.copy()
-                model_env["HF_HUB_CACHE"] = str(MODEL_DIR)
-                model_env["HF_HUB_DISABLE_TELEMETRY"] = "1"
-                model_env["HF_HUB_OFFLINE"] = "0"
-                result = subprocess.run(
-                    [python, "-c",
-                     "from kokoro_mlx import KokoroTTS; "
-                     "KokoroTTS.from_pretrained('mlx-community/Kokoro-82M-bf16')"],
-                    env=model_env, capture_output=True, timeout=300,
-                )
-                if result.returncode == 0:
-                    _doctor_pass("Kokoro TTS model downloaded")
-                else:
-                    _doctor_fail("Kokoro TTS model download failed")
-                    core_ok = False
-            else:
-                core_ok = False
-    else:
-        _doctor_info("Kokoro TTS model (TTS disabled, not required)")
-
-    # 9. Config file
+    # 6. Config file
     config_path = _get_config_path()
     if config_path.exists():
         _doctor_pass("Config file")
@@ -349,18 +196,19 @@ def cmd_doctor(args: list):
     # 10. Swift UI binary
     from .build import _homebrew_ui_binary
     from .constants import LAUNCHAGENT_PLIST
-    ui_app = Path.home() / ".whisper" / "LocalWhisperUI.app"
-    ui_found = ui_app.is_dir() or (install_method == INSTALL_BREW and _homebrew_ui_binary().exists())
+    from .build import _local_whisper_ui_binary
+    ui_binary = _local_whisper_ui_binary()
+    ui_found = ui_binary.exists() or (install_method == INSTALL_BREW and _homebrew_ui_binary().exists())
     if ui_found:
-        _doctor_pass("LocalWhisperUI.app")
+        _doctor_pass("LocalWhisperUI")
     else:
-        _doctor_warn("LocalWhisperUI.app not found", "Service will run headless without it")
+        _doctor_warn("LocalWhisperUI not found", "Service will run headless without it")
         if fix:
             _doctor_fixing("Building Swift UI...")
             from .build import cmd_build
             cmd_build()
-            if ui_app.is_dir() or _homebrew_ui_binary().exists():
-                _doctor_pass("LocalWhisperUI.app built")
+            if ui_binary.exists() or _homebrew_ui_binary().exists():
+                _doctor_pass("LocalWhisperUI built")
             else:
                 _doctor_warn("Swift UI build failed (service works without it)")
 
@@ -453,46 +301,7 @@ def cmd_doctor(args: list):
     print(f"  {C_BOLD}Optional{C_RESET}")
     print()
 
-    # 15. Ollama
-    if shutil.which("ollama"):
-        try:
-            import requests
-            requests.get("http://localhost:11434/", timeout=2)
-            _doctor_info("Ollama installed, server running")
-        except Exception:
-            _doctor_info("Ollama installed, server not running")
-    else:
-        _doctor_info("Ollama not installed")
-
-    # 16. LM Studio
-    if shutil.which("lms"):
-        try:
-            import requests
-            requests.get("http://localhost:1234/", timeout=2)
-            _doctor_info("LM Studio installed, server running")
-        except Exception:
-            _doctor_info("LM Studio installed, server not running")
-    else:
-        _doctor_info("LM Studio not installed")
-
-    # 17. Apple Intelligence
-    try:
-        import apple_fm_sdk as fm
-        try:
-            if fm.SystemLanguageModel().is_available():
-                _doctor_info("Apple Intelligence available")
-            else:
-                _doctor_info("Apple Intelligence SDK installed, model not available")
-        except Exception:
-            _doctor_info("Apple Intelligence SDK installed")
-    except ImportError:
-        _doctor_info("Apple Intelligence SDK not installed (optional, macOS 15+)")
-
-    # 18. WhisperKit
-    if shutil.which("whisperkit-cli"):
-        _doctor_info("WhisperKit CLI installed")
-    else:
-        _doctor_info("WhisperKit CLI not installed (optional)")
+    _doctor_info("Lite build optional checks are intentionally minimal")
 
     # Summary
     print()
@@ -602,7 +411,7 @@ def cmd_update():
 
 
 def _update_models():
-    """Check and download updates for the active engine's model + Kokoro TTS."""
+    """Check and download updates for the active engine's model."""
     python = _get_venv_python()
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     model_env = os.environ.copy()
@@ -610,52 +419,4 @@ def _update_models():
     model_env["HF_HUB_DISABLE_TELEMETRY"] = "1"
     model_env["HF_HUB_CACHE"] = str(MODEL_DIR)
 
-    try:
-        from whisper_voice.config import load_config
-        active_engine = load_config().transcription.engine
-    except Exception:
-        active_engine = "parakeet_v3"
-
-    engine_fetch = {
-        "parakeet_v3": (
-            "Parakeet-TDT v3",
-            "from parakeet_mlx import from_pretrained; "
-            "from_pretrained('mlx-community/parakeet-tdt-0.6b-v3'); "
-            "print('Parakeet-TDT v3 up to date.')",
-        ),
-        "qwen3_asr": (
-            "Qwen3-ASR",
-            "from qwen3_asr_mlx import Qwen3ASR; "
-            "Qwen3ASR.from_pretrained('mlx-community/Qwen3-ASR-1.7B-bf16'); "
-            "print('Qwen3-ASR up to date.')",
-        ),
-    }
-
-    if active_engine in engine_fetch:
-        label, cmd = engine_fetch[active_engine]
-        result = subprocess.run([python, "-c", cmd], env=model_env)
-        if result.returncode != 0:
-            print(f"{C_YELLOW}  {label} model check failed - skipping{C_RESET}")
-    else:
-        print(f"{C_DIM}  Active engine '{active_engine}' manages its own model.{C_RESET}")
-
-    try:
-        from whisper_voice.config import load_config
-        tts_enabled = load_config().tts.enabled
-    except Exception:
-        tts_enabled = False
-
-    if tts_enabled:
-        result = subprocess.run(
-            [
-                python, "-c",
-                "from kokoro_mlx import KokoroTTS; "
-                "KokoroTTS.from_pretrained('mlx-community/Kokoro-82M-bf16'); "
-                "print('Kokoro TTS up to date.')",
-            ],
-            env=model_env,
-        )
-        if result.returncode != 0:
-            print(f"{C_YELLOW}  Kokoro TTS model check failed - skipping{C_RESET}")
-    else:
-        print(f"{C_DIM}  Kokoro TTS skipped (TTS disabled).{C_RESET}")
+    print(f"{C_DIM}  Lite build uses the configured local Qwen3-ASR model path; no auto-download step is run.{C_RESET}")

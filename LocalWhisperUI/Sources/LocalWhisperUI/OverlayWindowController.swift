@@ -43,7 +43,7 @@ final class OverlayWindowController {
         switch appState.phase {
         case .idle:
             return
-        case .recording, .processing, .done, .error, .speaking:
+        case .recording, .processing, .done, .error:
             if let panel, panel.isVisible {
                 panel.alphaValue = appState.config.ui.overlayOpacity
             } else {
@@ -127,7 +127,7 @@ final class OverlayWindowController {
         switch phase {
         case .idle:
             hidePanel()
-        case .recording, .processing, .speaking:
+        case .recording, .processing:
             showPanel()
         case .done, .error:
             showPanel()

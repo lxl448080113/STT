@@ -19,7 +19,7 @@ struct AboutView: View {
         ScrollView {
             VStack(spacing: Theme.Spacing.xl) {
                 hero
-                actionRow
+                productCard
                 creditsCard
                 authorCard
                 tutorialCard
@@ -59,7 +59,7 @@ struct AboutView: View {
                     .textSelection(.enabled)
             }
 
-            Text("100% local voice transcription for macOS.\nNo cloud, no tracking, no internet required.")
+            Text("面向 macOS 的本地中文语音输入工具。\n围绕 Qwen3 ASR 与本地 Gemma 轻清理构建，强调速度、稳定和隐私。")
                 .font(Theme.Typography.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -70,59 +70,53 @@ struct AboutView: View {
 
     private var versionLine: String {
         if build.isEmpty || build == version {
-            return "Version \(version)"
+            return "版本 \(version)"
         }
-        return "Version \(version) (\(build))"
+        return "版本 \(version) (\(build))"
     }
 
-    // MARK: - Action row
+    // MARK: - Product
 
-    private var actionRow: some View {
-        HStack(spacing: Theme.Spacing.m) {
-            Button {
-                openExternal("https://github.com/gabrimatic/local-whisper")
-            } label: {
-                Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+    private var productCard: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+            sectionLabel("产品说明", icon: "info.circle.fill")
+            VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                Text("这是一版精简后的 Local Whisper Lite。")
+                    .font(Theme.Typography.bodyEmphasized)
+                Text("当前产品主链路只保留：热键录音 → Qwen3-ASR 中文识别 → 按录音时长决定是否调用 Gemma 轻清理 → 自动插入当前输入位置。")
+                    .font(Theme.Typography.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("目标是让常驻行为更简单、模型更聚焦、设置更直接。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-
-            Button {
-                openExternal("https://github.com/gabrimatic/local-whisper/releases")
-            } label: {
-                Label("Releases", systemImage: "tag")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-
-            Button {
-                openExternal("https://gabrimatic.info")
-            } label: {
-                Label("Website", systemImage: "globe")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
         }
+        .padding(Theme.Spacing.l + 2)
+        .cardSurface()
     }
 
     // MARK: - Credits
 
     private var creditsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionLabel("Built on", icon: "shippingbox.fill")
+            sectionLabel("构建基础", icon: "shippingbox.fill")
             VStack(alignment: .leading, spacing: Theme.Spacing.m) {
-                creditCategory(title: "Speech", entries: [
-                    ("Parakeet-TDT", "NVIDIA NeMo",  "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
-                    ("parakeet-mlx", "senstella",    "https://github.com/senstella/parakeet-mlx"),
-                    ("Qwen3-ASR",    "Alibaba Qwen", "https://github.com/QwenLM/Qwen3-ASR"),
-                    ("WhisperKit",   "argmaxinc",    "https://github.com/argmaxinc/WhisperKit"),
-                    ("Kokoro-82M",   "hexgrad",      "https://huggingface.co/hexgrad/Kokoro-82M"),
+                creditCategory(title: "识别链路", entries: [
+                    ("Qwen3-ASR", "Alibaba Qwen", "https://github.com/QwenLM/Qwen3-ASR"),
+                    ("mlx-qwen3-asr", "moona3k", "https://github.com/moona3k/mlx-qwen3-asr"),
+                    ("mlx-audio", "ml-explore", "https://github.com/ml-explore/mlx-audio"),
                 ])
                 Divider().padding(.vertical, 2)
-                creditCategory(title: "Grammar", entries: [
-                    ("Apple Foundation Models", "developer.apple.com", "https://developer.apple.com/documentation/foundationmodels"),
-                    ("Ollama",    "ollama.com",   "https://ollama.com"),
-                    ("LM Studio", "lmstudio.ai",  "https://lmstudio.ai"),
+                creditCategory(title: "清理链路", entries: [
+                    ("Gemma", "Google DeepMind", "https://ai.google.dev/gemma"),
+                    ("mlx-vlm", "ml-explore", "https://github.com/ml-explore/mlx-vlm"),
+                ])
+                Divider().padding(.vertical, 2)
+                creditCategory(title: "桌面与系统", entries: [
+                    ("SwiftUI", "Apple", "https://developer.apple.com/xcode/swiftui/"),
+                    ("PyObjC / Quartz", "Ronald Oussoren", "https://pyobjc.readthedocs.io/"),
+                    ("sounddevice", "python-sounddevice", "https://python-sounddevice.readthedocs.io/"),
                 ])
             }
         }
@@ -165,7 +159,7 @@ struct AboutView: View {
                     }
                     .buttonStyle(.plain)
                     .help(url)
-                    .accessibilityLabel("Open \(name) website")
+                    .accessibilityLabel("打开 \(name) 官网")
                 }
             }
         }
@@ -180,15 +174,15 @@ struct AboutView: View {
                 .foregroundStyle(.secondary)
                 .symbolRenderingMode(.hierarchical)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Made by Soroush Yousefpour")
+                Text("作者：Lthunder")
                     .font(Theme.Typography.bodyEmphasized)
-                Text("MIT-licensed. Sole author. No telemetry.")
+                Text("当前界面与 Lite 版产品整理由 Lthunder 维护。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("gabrimatic.info") {
-                openExternal("https://gabrimatic.info")
+            Button("查看 GitHub") {
+                openExternal("https://github.com/gabrimatic/local-whisper")
             }
             .buttonStyle(.link)
         }
@@ -205,14 +199,14 @@ struct AboutView: View {
                 .foregroundStyle(Color.accentColor)
                 .symbolRenderingMode(.hierarchical)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Replay tutorial")
+                Text("重新查看引导")
                     .font(Theme.Typography.bodyEmphasized)
-                Text("Walk through onboarding again at any time.")
+                Text("随时重新查看首次使用引导。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Replay") {
+            Button("重新打开") {
                 OnboardingPresenter.shared.present(with: appState)
             }
             .buttonStyle(.bordered)

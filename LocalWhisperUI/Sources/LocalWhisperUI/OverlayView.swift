@@ -11,6 +11,8 @@ struct OverlayView: View {
 
     @State private var rmsHistory: [Double] = Array(repeating: 0, count: WaveformConfig.barCount)
     @State private var lastRMSSampleAt: CFTimeInterval = 0
+    @State private var durationAnchorSeconds: Double = 0
+    @State private var durationAnchorDate: Date = .now
 
     private static let pillWidth: CGFloat = 290
     private static let pillHeight: CGFloat = 46
@@ -43,6 +45,10 @@ struct OverlayView: View {
             default:
                 break
             }
+            if newPhase == .recording {
+                durationAnchorSeconds = max(0, appState.durationSeconds)
+                durationAnchorDate = .now
+            }
         }
     }
 
@@ -59,8 +65,6 @@ struct OverlayView: View {
             doneView
         case .error:
             errorView
-        case .speaking:
-            speakingView
         }
     }
 
@@ -82,14 +86,15 @@ struct OverlayView: View {
                 .modifier(VariableColorIfMotionAllowed(reduceMotion: reduceMotion))
                 .accessibilityHidden(true)
 
-            Text(formattedDuration)
-                .font(Theme.Typography.monoLarge)
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .contentTransition(.numericText())
-                .accessibilityLabel("Recording duration")
+            TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { context in
+                Text(formattedDuration(at: context.date))
+                    .font(Theme.Typography.monoLarge)
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("Recording duration")
+            }
 
             WaveformView(samples: rmsHistory, isReducedMotion: reduceMotion)
                 .frame(width: WaveformConfig.totalWidth, height: 22)
@@ -113,7 +118,7 @@ struct OverlayView: View {
 
     private var processingLabel: String {
         let s = appState.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Transcribing…" : s
+        return s.isEmpty ? "识别中…" : s
     }
 
     // MARK: - Done
@@ -136,7 +141,7 @@ struct OverlayView: View {
 
     private var doneLabel: String {
         let s = appState.doneStatusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Copied!" : s
+        return s.isEmpty ? "已复制" : s
     }
 
     // MARK: - Error
@@ -160,30 +165,7 @@ struct OverlayView: View {
 
     private var errorLabel: String {
         let s = appState.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Failed" : s
-    }
-
-    // MARK: - Speaking
-
-    private var speakingView: some View {
-        HStack(spacing: Theme.Spacing.m) {
-            Image(systemName: "speaker.wave.2.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-                .symbolRenderingMode(.hierarchical)
-                .modifier(VariableColorIfMotionAllowed(reduceMotion: reduceMotion))
-                .accessibilityHidden(true)
-            Text(speakingLabel)
-                .font(Theme.Typography.bodyEmphasized)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-    }
-
-    private var speakingLabel: String {
-        let s = appState.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Speaking…" : s
+        return s.isEmpty ? "失败" : s
     }
 
     // MARK: - RMS history handling
@@ -215,8 +197,18 @@ struct OverlayView: View {
 
     // MARK: - Helpers
 
-    private var formattedDuration: String {
-        let total = Int(appState.durationSeconds)
+    private func liveDurationSeconds(at date: Date) -> Double {
+        guard appState.phase == .recording else { return appState.durationSeconds }
+        let elapsed = max(0, date.timeIntervalSince(durationAnchorDate))
+        // During recording, the visible timer should be driven only by the
+        // local TimelineView. Backend duration updates can arrive unevenly
+        // when model prewarm/load work is happening, which makes the anchor
+        // jump and produces visible jitter if we keep re-syncing here.
+        return durationAnchorSeconds + elapsed
+    }
+
+    private func formattedDuration(at date: Date) -> String {
+        let total = Int(liveDurationSeconds(at: date))
         let h = total / 3600
         let m = (total % 3600) / 60
         let s = total % 60
@@ -230,19 +222,18 @@ struct OverlayView: View {
 
     private var pillAccessibilityLabel: String {
         switch appState.phase {
-        case .idle:       return "Local Whisper idle"
-        case .recording:  return "Recording"
+        case .idle:       return "Local Whisper 空闲"
+        case .recording:  return "录音中"
         case .processing: return processingLabel
-        case .done:       return "Transcription complete, copied to clipboard"
+        case .done:       return "转写完成，已复制到剪贴板"
         case .error:      return errorLabel
-        case .speaking:   return speakingLabel
         }
     }
 
     private var pillAccessibilityValue: String {
         switch appState.phase {
         case .recording:
-            return "\(Int(appState.durationSeconds)) seconds, level \(Int(normalize(appState.rmsLevel) * 100)) percent"
+            return "\(Int(appState.durationSeconds)) 秒，音量 \(Int(normalize(appState.rmsLevel) * 100))%"
         default:
             return ""
         }

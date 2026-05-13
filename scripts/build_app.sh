@@ -1,103 +1,95 @@
 #!/bin/bash
 #
-# Build Local Whisper.app bundle using py2app
-#
-# Usage: ./scripts/build_app.sh [--venv VENV_DIR]
-# Output: dist/Local Whisper.app
-#
-# NOTE: This bundle statically includes pynput (LGPL-3.0). The full project
-# source is provided to satisfy LGPL re-linking requirements. See README.md
-# "Third-Party Licenses" for details.
+# Build a native Local Whisper.app launcher that embeds Python in-process.
+# This keeps macOS permissions attached to the app bundle while still reusing
+# the existing repo source tree and virtual environment on this machine.
 #
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VENV_DIR="${VENV_DIR:-$SCRIPT_DIR/.venv}"
+BUILD_ROOT="$(mktemp -d /tmp/local-whisper-native-app.XXXXXX)"
+DIST_DIR="$SCRIPT_DIR/dist"
+APP_BUNDLE="$DIST_DIR/Local Whisper.app"
+MACOS_DIR="$APP_BUNDLE/Contents/MacOS"
+RESOURCES_DIR="$APP_BUNDLE/Contents/Resources"
+LAUNCHER_BIN="$MACOS_DIR/Local Whisper"
+ICON_PATH="$SCRIPT_DIR/src/whisper_voice/assets/LocalWhisper.icns"
+INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
+
+cleanup() {
+    rm -rf "$BUILD_ROOT"
+}
+trap cleanup EXIT
 
 cd "$SCRIPT_DIR"
 
-# Ensure py2app and Pillow are installed
-"$VENV_DIR/bin/pip" install --quiet py2app Pillow
+BASE_PREFIX="$("$VENV_DIR/bin/python" -c 'import sys; print(sys.base_prefix)')"
+INCLUDE_DIR="$("$VENV_DIR/bin/python" -c 'import sysconfig; print(sysconfig.get_path("include"))')"
+LIB_DIR="$("$VENV_DIR/bin/python" -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
+LIB_NAME="$("$VENV_DIR/bin/python" -c 'import sysconfig; print(sysconfig.get_config_var("LDLIBRARY"))')"
+SITE_PACKAGES="$("$VENV_DIR/bin/python" -c 'import site; print(next(p for p in site.getsitepackages() if "site-packages" in p))')"
 
-# Write a temporary setup_app.py for py2app
-cat > "$SCRIPT_DIR/setup_app.py" <<'PYEOF'
-from setuptools import setup
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+rm -rf "$DIST_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-APP = ['src/whisper_voice/__main__.py']
-DATA_FILES = []
-OPTIONS = {
-    'iconfile': 'src/whisper_voice/assets/LocalWhisper.icns',
-    'plist': {
-        'CFBundleName': 'Local Whisper',
-        'CFBundleDisplayName': 'Local Whisper',
-        'CFBundleIdentifier': 'com.gabrimatic.local-whisper',
-        'CFBundleVersion': '1.2.0',
-        'CFBundleShortVersionString': '1.2.0',
-        'LSUIElement': True,
-        'LSMinimumSystemVersion': '13.0',
-        'NSMicrophoneUsageDescription': 'Local Whisper needs microphone access for voice transcription.',
-        'NSAppleEventsUsageDescription': 'Local Whisper needs accessibility access for global hotkey detection.',
-        'NSHighResolutionCapable': True,
-    },
-    'packages': ['whisper_voice', '_sounddevice_data'],
-    'includes': [
-        'rumps', 'sounddevice', 'numpy', 'requests',
-        'pynput', 'pynput.keyboard', 'pynput.keyboard._darwin',
-        'pynput.mouse', 'pynput.mouse._darwin',
-        'pynput._util', 'pynput._util.darwin',
-        'AppKit', 'Cocoa', 'Quartz',
-    ],
-    'resources': ['src/whisper_voice/assets'],
-    'emulate_shell_environment': True,
-    'site_packages': True,
-}
+cat > "$BUILD_ROOT/launcher_config.h" <<EOF
+#define APP_PYTHONHOME "$BASE_PREFIX"
+#define APP_PYTHONPATH "$SCRIPT_DIR/src:$SITE_PACKAGES"
+#define APP_SERVICE_ROOT "$SCRIPT_DIR"
+EOF
 
-setup(
-    name='Local Whisper',
-    app=APP,
-    data_files=DATA_FILES,
-    options={'py2app': OPTIONS},
-    setup_requires=['py2app'],
-)
-PYEOF
+clang \
+  -O2 \
+  -Wall \
+  -Wextra \
+  -I"$INCLUDE_DIR" \
+  -include "$BUILD_ROOT/launcher_config.h" \
+  "$SCRIPT_DIR/scripts/macos_service_launcher.c" \
+  -L"$LIB_DIR" \
+  -lpython3.11 \
+  -Wl,-rpath,"$LIB_DIR" \
+  -o "$LAUNCHER_BIN"
 
-# Clean previous build artifacts
-rm -rf "$SCRIPT_DIR/build" "$SCRIPT_DIR/dist"
+cp "$ICON_PATH" "$RESOURCES_DIR/AppIcon.icns"
 
-# Build the app bundle
-"$VENV_DIR/bin/python" "$SCRIPT_DIR/setup_app.py" py2app 2>&1
-
-# Remove temporary setup file
-rm -f "$SCRIPT_DIR/setup_app.py"
-
-APP_BUNDLE="$SCRIPT_DIR/dist/Local Whisper.app"
-
-if [[ ! -d "$APP_BUNDLE" ]]; then
-    echo "ERROR: App bundle not found at $APP_BUNDLE" >&2
-    exit 1
-fi
-
-# Write entitlements and ad-hoc sign the bundle
-ENTITLEMENTS_FILE="$(mktemp /tmp/local-whisper-entitlements.XXXXXX.plist)"
-cat > "$ENTITLEMENTS_FILE" <<'ENTEOF'
+cat > "$INFO_PLIST" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>com.apple.security.device.audio-input</key>
+    <key>CFBundleExecutable</key>
+    <string>Local Whisper</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.local-whisper</string>
+    <key>CFBundleName</key>
+    <string>Local Whisper</string>
+    <key>CFBundleDisplayName</key>
+    <string>Local Whisper</string>
+    <key>CFBundleVersion</key>
+    <string>1.6.1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.6.1</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSUIElement</key>
     <true/>
-    <key>com.apple.security.automation.apple-events</key>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSHighResolutionCapable</key>
     <true/>
-    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-    <true/>
-    <key>com.apple.security.cs.disable-library-validation</key>
-    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Local Whisper needs microphone access for voice transcription.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Local Whisper needs accessibility access for hotkeys and auto-paste.</string>
 </dict>
 </plist>
-ENTEOF
+PLIST
 
-codesign --force --deep --sign - --entitlements "$ENTITLEMENTS_FILE" "$APP_BUNDLE" 2>&1 || true
-rm -f "$ENTITLEMENTS_FILE"
+codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
 
 echo "Built: $APP_BUNDLE"

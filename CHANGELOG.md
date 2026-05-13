@@ -18,12 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Inline download progress bars.** Switching to an un-downloaded engine or turning on Text-to-Speech now shows a real progress bar with megabytes, total, and percent under the triggering section, driven by an actual byte count polled from the HF cache directory. No modal dialogs and no overlay takeover — the bar lives inside the card that started the download.
 - **Merged "Speech-to-text model" panel.** Transcription settings now show one card per engine that acts as both the picker and the status readout. Active card is accent-tinted with an "In use" marker; inactive cards offer Use, Use & download, or trash in place. The previous separate engine picker has been retired. Per-engine tuning knobs render below the active card.
-- **Eager Kokoro preload.** Flipping Text-to-Speech on immediately downloads the Kokoro voice model with visible progress instead of deferring to the first ⌥T press. First speak after enabling is instant.
 
 ### Fixed
 
 - **Engine switching now works even when a model is not yet on disk.** The LaunchAgent plist no longer hard-pins `HF_HUB_OFFLINE=1`, and the running service clears any stale value on startup, so switching to a fresh engine mid-session can actually download its weights. Previous versions failed with a generic "Switch failed" on the first attempt.
-- **Text-to-Speech toggle no longer only flips the config.** Turning TTS off from the menu bar or Settings tears down the processor and unbinds ⌥T; turning it on now spins them up without a service restart. Toggle state in the UI matches reality.
 - **Clearer error messages** when a download fails: offline / network failures surface as "needs internet" or "network error" instead of raw exception text.
 
 ## [1.5.0] - 2026-04-18
@@ -39,7 +37,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - New installs default to `engine = "parakeet_v3"` in `config.toml`. Existing installs keep their current engine; switch anytime via Settings or `wh engine parakeet_v3`.
 - Menu bar engine submenu now lists Parakeet-TDT v3 first, followed by Qwen3-ASR (English) and WhisperKit.
-- **Text-to-Speech is opt-in.** Turn it on from the menu bar or Settings -> Voice; the first ⌥T then downloads the Kokoro-82M voice model (~170 MB) and loads the spaCy `en_core_web_sm` dictionary. `setup.sh`, `wh doctor`, and `wh update` skip the Kokoro model and spaCy dictionary while TTS is off and surface them as informational notes instead of failures. Run `./setup.sh` with TTS enabled to pre-fetch everything so the first speak is instant.
 
 ## [1.4.1] - 2026-04-18
 
@@ -75,10 +72,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Toggling "Enable grammar correction" in Settings now actually loads or unloads the backend in-process instead of only writing the flag to config and leaving the model dangling.
-- `⌥T` text-to-speech no longer clobbers the clipboard when it falls back to Cmd+C for text selection. The prior clipboard contents are saved and restored.
 - Dead icon constants (`ICON_*`, `OVERLAY_WAVE_FRAMES`, `ANIM_INTERVAL_*`) and the dead `hide_dock_icon()` helper in `utils.py` removed. Asset imports no longer hard-crash the entire CLI if a single bundled PNG is missing.
 - WhisperKit engine no longer accumulates `atexit` handlers across engine switches, and now fails fast if the server subprocess dies during startup instead of polling a dead PID for five minutes.
-- Kokoro TTS model load is serialized through a dedicated lock so two callers cannot both pay the download cost in parallel on first use.
 - Transcription engine and grammar backend validation in the config loader now derives valid values from the live registries. Registering a new engine or backend works with a single registry edit.
 - `wh listen` now re-arms the pre-recording monitor stream when it finishes, so a subsequent hotkey capture still gets the configured pre-buffer.
 - `wh update` aborts cleanly when `git pull` or `pip install` fails and prints the exact rollback command (`git reset --hard <sha>`) so the service never restarts against half-applied changes.
@@ -105,11 +100,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - Auto-paste at cursor: when enabled in General settings (`auto_paste`), transcribed text is pasted directly at the active cursor position after transcription. Your clipboard is untouched. Disabled by default.
-- Text to Speech: select text in any app and press ⌥T to hear it read aloud. Kokoro-82M synthesizes speech entirely on-device with no network required.
-- Multiple voice presets with prefix-encoded language and gender. Default voice: `af_sky`. Selectable from General settings.
-- Overlay shows "Generating speech..." while the model synthesizes, then "Speaking..." once audio starts playing.
-- Press ⌥T again, Esc, or start a recording to stop speech at any point, including during model generation.
-- Kokoro TTS model downloaded automatically during `setup.sh` and stored in `~/.whisper/models/`. Removed cleanly by `wh uninstall`.
 
 ---
 

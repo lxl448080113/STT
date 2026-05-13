@@ -153,9 +153,7 @@ class TestJsonRoundTrip:
 # ---------------------------------------------------------------------------
 
 class TestStateUpdatePhases:
-    # "speaking" is real: emitted while Kokoro TTS is playing. Drop it here and
-    # the Swift overlay stops animating during speech regressions go unnoticed.
-    VALID_PHASES = ["idle", "recording", "processing", "done", "error", "speaking"]
+    VALID_PHASES = ["idle", "recording", "processing", "done", "error"]
 
     def test_all_phases_round_trip(self):
         for phase in self.VALID_PHASES:
@@ -181,13 +179,6 @@ class TestStateUpdatePhases:
         parsed = json.loads(json.dumps(msg))
         assert parsed["phase"] == "recording"
         assert parsed["duration"] == 1.3
-
-    def test_speaking_phase_round_trip(self):
-        msg = make_state_update("speaking", status_text="Speaking...")
-        parsed = json.loads(json.dumps(msg))
-        assert parsed["phase"] == "speaking"
-        assert parsed["status_text"] == "Speaking..."
-
 
 # ---------------------------------------------------------------------------
 # config_snapshot required structure

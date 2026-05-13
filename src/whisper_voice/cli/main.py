@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .build import cmd_build, cmd_restart
-from .client import cmd_listen, cmd_transcribe, cmd_whisper
+from .client import cmd_listen, cmd_transcribe
 from .constants import (
     C_BOLD,
     C_CYAN,
@@ -46,20 +46,19 @@ def _print_help():
     """Print grouped help listing."""
     groups = [
         ("Service", [
-            ("wh status",          "Running? PID, engine, backend, config path"),
+            ("wh status",          "Running? PID, engine, cleanup, config path"),
             ("wh start",           "Launch the service"),
             ("wh stop",            "Stop the service"),
             ("wh restart",         "Restart (rebuilds UI if sources changed)"),
             ("wh log",             "Tail service log"),
         ]),
-        ("Voice", [
-            ("wh whisper \"text\" [--voice N]", "Speak text aloud via Kokoro TTS (accepts stdin)"),
+        ("Input", [
             ("wh listen [secs] [--raw]", "Record from mic, output transcription (0 = until Ctrl+C)"),
             ("wh transcribe <file> [--raw]", "Transcribe an audio file"),
         ]),
         ("Settings", [
-            ("wh engine [name]",   "Show or switch transcription engine"),
-            ("wh backend [name]",  "Show or switch grammar backend"),
+            ("wh engine [name]",   "Show the active transcription engine (Lite 固定为 qwen3_asr_zh)"),
+            ("wh backend [name]",  "Show or toggle the local Gemma cleanup backend"),
             ("wh replace [add|remove|on|off|import FILE]", "Manage replacement rules"),
             ("wh config [show|edit|path]", "Interactive config editor, open in $EDITOR, or print path"),
         ]),
@@ -163,7 +162,6 @@ def cmd_uninstall():
             except ProcessLookupError:
                 pass
     _cleanup_lock()
-    subprocess.run(["pkill", "-9", "-f", "whisperkit-cli serve"], capture_output=True)
     print(f"  {C_GREEN}✓{C_RESET}  Service stopped")
 
     # Remove LaunchAgent (current + legacy)
@@ -260,8 +258,6 @@ def cli_main():
         cmd_restart()
     elif cmd == "build":
         cmd_build()
-    elif cmd == "whisper":
-        cmd_whisper(rest)
     elif cmd == "listen":
         cmd_listen(rest)
     elif cmd == "transcribe":

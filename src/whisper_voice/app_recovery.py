@@ -44,8 +44,7 @@ class RecoveryMixin:
 
                 original_raw = raw_text
                 raw_text = self._apply_dictation_commands(raw_text)
-                self._check_grammar_connection()
-                final_text = self._apply_grammar(raw_text)
+                final_text = self._apply_grammar(raw_text, 0.0)
                 final_text = self._apply_replacements(final_text)
                 self._copy_to_clipboard(final_text, show_error=False)
                 self.backup.save_raw(original_raw)

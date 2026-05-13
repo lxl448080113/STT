@@ -1,13 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """
-Configuration package for Local Whisper.
-
-Re-exports all public names so existing import paths continue to work:
-  from whisper_voice.config import get_config, Config, ...
-  from .config import get_config, CONFIG_FILE, ...
-  from ..config import get_config, ...
-  from ...config import get_config, ...
+Configuration package for Local Whisper Lite.
 """
 
 from .loader import (
@@ -15,40 +9,30 @@ from .loader import (
     _validate_config,
     get_config,
     load_config,
+    reload_config,
 )
 from .mutations import (
     _read_replacements_rules,
     _write_replacements_rules,
     add_replacement,
     remove_replacement,
-    update_config_backend,
     update_config_field,
+    update_config_fields,
 )
 from .schema import (
     CONFIG_DIR,
     CONFIG_FILE,
     DEFAULT_CONFIG,
-    DEFAULT_WHISPER_PROMPT,
-    GRAMMAR_BACKENDS,
-    AppleIntelligenceConfig,
     AudioConfig,
     BackupConfig,
     Config,
     DictationConfig,
-    GrammarBackendType,
-    GrammarConfig,
     HotkeyConfig,
-    KokoroTTSConfig,
-    LMStudioConfig,
-    OllamaConfig,
-    ParakeetConfig,
-    Qwen3ASRConfig,
+    Qwen3ASRZHConfig,
     ReplacementsConfig,
-    ShortcutsConfig,
+    TextEnhancementConfig,
     TranscriptionConfig,
-    TTSConfig,
     UIConfig,
-    WhisperConfig,
 )
 from .toml_helpers import (
     _find_in_section,
@@ -57,45 +41,31 @@ from .toml_helpers import (
 )
 
 __all__ = [
-    # schema
     "CONFIG_DIR",
     "CONFIG_FILE",
     "DEFAULT_CONFIG",
-    "GRAMMAR_BACKENDS",
-    "GrammarBackendType",
-    "DEFAULT_WHISPER_PROMPT",
     "TranscriptionConfig",
-    "ParakeetConfig",
-    "Qwen3ASRConfig",
+    "Qwen3ASRZHConfig",
     "HotkeyConfig",
-    "WhisperConfig",
-    "GrammarConfig",
-    "OllamaConfig",
-    "AppleIntelligenceConfig",
-    "LMStudioConfig",
+    "TextEnhancementConfig",
     "AudioConfig",
     "UIConfig",
     "BackupConfig",
-    "ShortcutsConfig",
-    "TTSConfig",
-    "KokoroTTSConfig",
     "ReplacementsConfig",
     "DictationConfig",
     "Config",
-    # loader
     "load_config",
     "get_config",
+    "reload_config",
     "_is_valid_url",
     "_validate_config",
-    # toml_helpers
     "_find_in_section",
     "_replace_in_section",
     "_serialize_toml_value",
-    # mutations
     "_read_replacements_rules",
     "_write_replacements_rules",
     "add_replacement",
     "remove_replacement",
-    "update_config_backend",
     "update_config_field",
+    "update_config_fields",
 ]

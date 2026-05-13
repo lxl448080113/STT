@@ -12,6 +12,7 @@ import numpy as np
 from . import recovery
 from .dictation_commands import apply_dictation_commands
 from .long_session import LONG_SESSION_THRESHOLD_SECONDS, SessionChunk, SessionLog
+from .text_enhancement_gate import should_enhance_text
 from .utils import (
     CLIPBOARD_TIMEOUT,
     LOG_TRUNCATE,
@@ -42,18 +43,20 @@ class PipelineMixin:
     def _process(self, audio):
         """Process recorded audio: transcribe, fix grammar, copy to clipboard."""
         self._touch_model_activity()
-        self._current_status = "Processing..."
+        self._current_status = "处理中…"
         self._send_state_update()
         marker_written = False
         try:
             config = self.config
+            recording_duration_seconds = len(audio) / config.audio.sample_rate if len(audio) else 0.0
 
             # 0a. Reject accidental short taps before running VAD/STFT/engine.
-            clip_seconds = len(audio) / config.audio.sample_rate if len(audio) else 0.0
+            clip_seconds = recording_duration_seconds
             if clip_seconds < _MIN_CLIP_SECONDS:
                 log(f"Clip too short ({clip_seconds:.2f}s) — ignoring", "WARN")
-                self._show_error("Too short", f"Clip too short ({clip_seconds:.2f}s)")
+                self._show_error("录音太短", f"Clip too short ({clip_seconds:.2f}s)")
                 return
+            log(f"Recording duration: {recording_duration_seconds:.1f}s", "INFO")
 
             # 0. Save raw audio in background (independent of processing)
             _raw_save_result: list = [None]
@@ -68,7 +71,7 @@ class PipelineMixin:
             marker_written = True
 
             # 1. Audio pre-processing (VAD, noise reduction, normalization)
-            self._current_status = "Processing..."
+            self._current_status = "处理中…"
             self._send_state_update()
             try:
                 processed = self.audio_processor.process(audio, config.audio.sample_rate)
@@ -96,11 +99,12 @@ class PipelineMixin:
 
             if not processed.has_speech:
                 log("No speech detected (VAD)", "WARN")
-                self._show_error("No speech", "No speech detected in recording")
+                self._show_error("未检测到语音", "No speech detected in recording")
                 return
 
             audio = processed.audio
             duration_seconds = len(audio) / config.audio.sample_rate
+            log(f"Processed audio duration: {processed.duration:.1f}s", "INFO")
 
             # 2. Route short vs long sessions differently. Long sessions
             # persist each chunk's transcription before moving on to the
@@ -108,7 +112,7 @@ class PipelineMixin:
             is_long = duration_seconds >= LONG_SESSION_THRESHOLD_SECONDS
             if is_long:
                 original_raw, final_text, err = self._process_long_session(
-                    audio, processed, config,
+                    audio, processed, config, recording_duration_seconds,
                 )
                 if err:
                     self._show_error(err, f"Long session failed: {err}")
@@ -117,17 +121,12 @@ class PipelineMixin:
                 self.backup.save_raw(original_raw)
                 log(f"Raw: {truncate(original_raw, LOG_TRUNCATE)}", "OK")
             else:
-                if self.transcriber.supports_long_audio:
-                    segments = [audio]
-                else:
-                    segments = self.audio_processor.segment_long_audio(
-                        audio, config.audio.sample_rate, segments=processed.segments
-                    )
+                segments = [audio]
 
                 if len(segments) == 1:
                     path = self.backup.save_processed_audio(segments[0])
                     if not path:
-                        self._show_error("Save failed", "Processed audio save failed")
+                        self._show_error("保存失败", "Processed audio save failed")
                         return
 
                     raw_text, err = self._transcribe_and_validate(path)
@@ -151,18 +150,22 @@ class PipelineMixin:
                 # 3. Dictation commands (before grammar so grammar sees punctuation we inserted)
                 raw_text = self._apply_dictation_commands(raw_text)
 
-                # 4. Grammar correction
-                self._check_grammar_connection()
-                final_text = self._apply_grammar(raw_text)
+                # 4. Text enhancement (gate + optional Gemma cleanup)
+                final_text = self._apply_grammar(raw_text, recording_duration_seconds)
 
                 # 5. Vocabulary replacements (last text transformation)
                 final_text = self._apply_replacements(final_text)
 
             # 6. Copy to clipboard / auto-paste
             if config.ui.auto_paste:
-                clipboard_ok = self._paste_text_at_cursor(final_text)
-            else:
+                clipboard_ok = self._paste_text_at_cursor(
+                    final_text,
+                    leave_in_clipboard=config.ui.copy_to_clipboard,
+                )
+            elif config.ui.copy_to_clipboard:
                 clipboard_ok = self._copy_to_clipboard(final_text, show_error=False)
+            else:
+                clipboard_ok = True
 
             # 7. Save backup
             self.backup.save_text(final_text)
@@ -179,22 +182,16 @@ class PipelineMixin:
         except Exception as e:
             log(f"Processing error: {e}", "ERR")
             try:
-                self._show_error("Error", f"Error: {e}")
+                self._show_error("处理失败", f"Error: {e}")
                 self._notify("Transcription Error", str(e))
             except Exception:
                 pass
         finally:
-            # Restart the pre-buffer monitor BEFORE releasing _busy so a
-            # hotkey press between release and monitor-restart can't race
-            # the rebuild against Recorder.start()'s own stop_monitoring.
             with self._state_lock:
-                try:
-                    self.recorder.start_monitoring()
-                except Exception:
-                    pass
                 self._busy = False
             if marker_written:
                 recovery.clear_marker()
+            self._maybe_release_models_after_request()
 
     # ------------------------------------------------------------------
     # Result display helpers
@@ -209,7 +206,7 @@ class PipelineMixin:
             log(log_msg, "ERR")
         if self.config.ui.sounds_enabled:
             play_sound("Basso")
-        self._notify("Error", status)
+        self._notify("出错了", status)
         self._send_state_error(status)
         threading.Timer(2.0, self._reset_to_idle).start()
 
@@ -219,10 +216,10 @@ class PipelineMixin:
             play_sound("Glass")
         if self.config.ui.auto_paste:
             log(f"Pasted: {truncate(text, PREVIEW_TRUNCATE)}", "OK")
-            self._send_state_done(text, status="Pasted!")
+            self._send_state_done(text, status="已粘贴")
         else:
             log(f"Copied: {truncate(text, PREVIEW_TRUNCATE)}", "OK")
-            self._send_state_done(text, status="Copied!")
+            self._send_state_done(text, status="已复制")
         self._send_history_update()
         threading.Timer(1.5, self._reset_to_idle).start()
 
@@ -230,37 +227,50 @@ class PipelineMixin:
     # Grammar helpers
     # ------------------------------------------------------------------
 
-    def _check_grammar_connection(self):
-        """Check and update grammar backend availability (lazy reconnect)."""
-        with self._grammar_lock:
-            grammar = self.grammar
-        if not self.config.grammar.enabled or grammar is None:
-            return
-
-        # TTL cache: skip the expensive running() call if backend was healthy recently
-        if self._grammar_ready and (time.monotonic() - self._grammar_last_check) < 30.0:
-            return
-
-        backend_now = grammar.running()
-        self._grammar_last_check = time.monotonic()
-
-        if backend_now and not self._grammar_ready:
-            log(f"{grammar.name} connected! Grammar correction enabled", "OK")
-            self._grammar_ready = True
-        elif not backend_now and self._grammar_ready:
-            log(f"{grammar.name} disconnected", "WARN")
-            self._grammar_ready = False
-
-    def _apply_grammar(self, raw_text: str) -> str:
+    def _apply_grammar(self, raw_text: str, recording_duration_seconds: float) -> str:
         """Apply grammar under the watchdog. On any failure deliver raw_text."""
+        text = (raw_text or "").strip()
+        if not text:
+            log("Text enhancement skipped: empty text", "INFO")
+            return raw_text
+
+        te = self.config.text_enhancement
+        if not te.enabled:
+            log("Text enhancement disabled", "INFO")
+            return raw_text
+
         with self._grammar_lock:
             grammar = self.grammar
             grammar_ready = self._grammar_ready
-        if not self.config.grammar.enabled or not grammar_ready or grammar is None:
+        if grammar is None:
+            log("Text enhancement skipped: backend unavailable", "WARN")
             return raw_text
-        self._current_status = "Polishing..."
+
+        should_cleanup, reason = should_enhance_text(
+            text=text,
+            recording_duration_seconds=recording_duration_seconds,
+            config=self.config,
+        )
+        if not should_cleanup:
+            if grammar_ready or self._grammar_prime_active:
+                log(f"Gemma prewarmed but cleanup skipped: {reason}", "INFO")
+            else:
+                log(f"Text enhancement skipped: {reason}", "INFO")
+            return raw_text
+
+        if reason == "forced by user setting":
+            log("Text enhancement forced by user setting", "INFO")
+        else:
+            log(f"Text enhancement required: {reason}", "INFO")
+
+        if not self._ensure_grammar_loaded("cleanup"):
+            log("Text enhancement skipped: Gemma unavailable", "WARN")
+            return raw_text
+
+        self._touch_grammar_activity()
+        self._current_status = "正在清理文本…"
         self._send_state_update()
-        log("Polishing text...", "AI")
+        log("Cleaning text...", "AI")
         try:
             result = run_with_timeout(
                 grammar.fix,
@@ -270,17 +280,18 @@ class PipelineMixin:
             )
         except Exception as e:
             log(f"Grammar fix crashed: {e}", "WARN")
-            self._notify("Grammar unavailable", "Delivered raw transcription.")
+            self._notify("Text cleanup unavailable", "Delivered raw transcription.")
             return raw_text
         if isinstance(result, TimedOut):
             with self._grammar_lock:
                 self._grammar_ready = False
-            self._notify("Grammar timed out", "Delivered raw transcription.")
+            self._notify("Text cleanup timed out", "Delivered raw transcription.")
             return raw_text
         final_text, g_err = result
         if g_err:
             log(f"Grammar fix skipped: {g_err}", "WARN")
             return raw_text
+        self._touch_grammar_activity()
         return final_text
 
     def _apply_replacements(self, text: str) -> str:
@@ -302,7 +313,7 @@ class PipelineMixin:
 
     def _transcribe_and_validate(self, path) -> tuple:
         """Transcribe under the watchdog. Returns (raw_text, error)."""
-        self._current_status = "Transcribing..."
+        self._current_status = "识别中…"
         self._send_state_update()
         log("Transcribing (this may take a moment)...")
         stop_heartbeat = threading.Event()
@@ -364,15 +375,16 @@ class PipelineMixin:
         except Exception as e:
             log(f"Copy failed: {e}", "ERR")
             if show_error:
-                self._show_error("Copy failed", f"Copy failed: {e}")
+                self._show_error("复制失败", f"Copy failed: {e}")
             return False
 
-    def _paste_text_at_cursor(self, text: str) -> bool:
+    def _paste_text_at_cursor(self, text: str, leave_in_clipboard: bool = False) -> bool:
         """Paste via save/Cmd+V/restore, under the watchdog."""
         try:
             ok = run_with_timeout(
                 self._paste_text_at_cursor_inner,
                 text,
+                leave_in_clipboard,
                 timeout_seconds=_PASTE_WATCHDOG_SECONDS,
                 stage="paste",
             )
@@ -384,7 +396,7 @@ class PipelineMixin:
             return False
         return bool(ok)
 
-    def _paste_text_at_cursor_inner(self, text: str) -> bool:
+    def _paste_text_at_cursor_inner(self, text: str, leave_in_clipboard: bool = False) -> bool:
         try:
             saved = subprocess.run(['pbpaste'], capture_output=True, timeout=CLIPBOARD_TIMEOUT)
             saved_content = saved.stdout if saved.returncode == 0 else None
@@ -402,9 +414,9 @@ class PipelineMixin:
                     subprocess.run(['pbcopy'], input=saved_content, timeout=CLIPBOARD_TIMEOUT)
                 return False
 
-            time.sleep(0.4)
+            time.sleep(0.15)
 
-            if saved_content is not None:
+            if saved_content is not None and not leave_in_clipboard:
                 restore = subprocess.run(['pbcopy'], input=saved_content, timeout=CLIPBOARD_TIMEOUT)
                 if restore.returncode != 0:
                     log("Auto-paste: clipboard restore failed", "WARN")
@@ -432,7 +444,7 @@ class PipelineMixin:
 
         def go():
             try:
-                self._current_status = "Retrying..."
+                self._current_status = "正在重试…"
                 self._send_state_update()
                 log("Retrying...")
 
@@ -441,15 +453,19 @@ class PipelineMixin:
                     self._show_error(err, f"Failed: {err}")
                     return
 
-                self._check_grammar_connection()
-                final_text = self._apply_grammar(raw_text)
+                final_text = self._apply_grammar(raw_text, 0.0)
 
                 final_text = self._apply_replacements(final_text)
 
                 if self.config.ui.auto_paste:
-                    ok = self._paste_text_at_cursor(final_text)
-                else:
+                    ok = self._paste_text_at_cursor(
+                        final_text,
+                        leave_in_clipboard=self.config.ui.copy_to_clipboard,
+                    )
+                elif self.config.ui.copy_to_clipboard:
                     ok = self._copy_to_clipboard(final_text)
+                else:
+                    ok = True
                 if not ok:
                     return
 
@@ -459,6 +475,7 @@ class PipelineMixin:
             finally:
                 with self._state_lock:
                     self._busy = False
+                self._maybe_release_models_after_request()
 
         threading.Thread(target=go, daemon=True).start()
 
@@ -479,15 +496,13 @@ class PipelineMixin:
     # Long session (chunked transcription + partial persistence)
     # ------------------------------------------------------------------
 
-    def _process_long_session(self, audio, processed, config):
+    def _process_long_session(self, audio, processed, config, recording_duration_seconds: float):
         """Chunked pipeline. Returns (original_raw, final_text, err)."""
         segments = self.audio_processor.segment_long_audio(
             audio, config.audio.sample_rate, segments=processed.segments
         )
         total = len(segments)
         log(f"Long session: {total} chunks, {len(audio) / config.audio.sample_rate:.1f}s total", "INFO")
-        self._check_grammar_connection()
-
         session = SessionLog(total_chunks=total)
         partial_final_parts: list[str] = []
         partial_raw_parts: list[str] = []
@@ -512,7 +527,7 @@ class PipelineMixin:
 
             raw_for_history = raw_text
             dictated = self._apply_dictation_commands(raw_text)
-            fixed = self._apply_grammar(dictated)
+            fixed = self._apply_grammar(dictated, recording_duration_seconds)
             fixed = self._apply_replacements(fixed)
 
             chunk = SessionChunk(index=i, text=fixed, raw=raw_for_history, ts=time.time())
@@ -534,7 +549,7 @@ class PipelineMixin:
         return original_raw, final_text, None
 
     def _transcribe_segments(self, segments):
-        """Multi-segment transcription for WhisperKit under the long-session threshold."""
+        """Transcribe a list of prepared audio segments and join the results."""
         log(f"Multi-segment transcription: {len(segments)} segments", "INFO")
         all_text: list[str] = []
         failed: list[int] = []

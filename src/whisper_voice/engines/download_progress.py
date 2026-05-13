@@ -4,7 +4,7 @@
 Download progress tracking for HuggingFace-backed assets.
 
 Streams `download_progress` IPC messages so Settings panels can render inline
-progress bars during engine/TTS downloads instead of a modal "loading"
+progress bars during model downloads instead of a modal "loading"
 dialogue. Works by:
 
   1. Preflighting the repo's total size via `HfApi.model_info(files_metadata=True)`
@@ -12,10 +12,9 @@ dialogue. Works by:
   2. Polling the on-disk cache directory every 500 ms and emitting
      bytes / total / percent / phase so the UI can animate a definite bar.
 
-Polling vs hooking tqdm keeps the integration surface small: the various
-`*-mlx` wrappers (parakeet-mlx, qwen3-asr-mlx, kokoro-mlx) all funnel through
-`huggingface_hub.snapshot_download` into the same cache layout, so we only need
-to watch the blobs directory regardless of which engine is loading.
+Polling vs hooking tqdm keeps the integration surface small: our Lite build
+only needs to watch local HuggingFace-style cache directories for the Qwen
+ASR weights being prepared.
 """
 
 import threading
@@ -151,10 +150,3 @@ def _safe_size(path: Path) -> int:
         return _dir_size_bytes(path)
     except Exception:
         return 0
-
-
-def kokoro_cache_path(hf_repo: str) -> Path:
-    """Resolve the HF cache directory for a repo id (org/name → models--org--name)."""
-    from .status import MODEL_DIR
-    folder = "models--" + hf_repo.replace("/", "--")
-    return MODEL_DIR / folder

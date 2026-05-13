@@ -35,7 +35,7 @@ _QUIET_PEAK_THRESHOLD = 0.3
 _CLIP_THRESHOLD = 0.99
 
 # Segmentation parameters
-_MAX_SEGMENT_SAMPLES_FACTOR = 300  # 300s (5 min) safety net - WhisperKit handles its own chunking
+_MAX_SEGMENT_SAMPLES_FACTOR = 300  # 300s (5 min) safety net for long-session chunking
 _MIN_SEGMENT_SAMPLES_FACTOR = 3    # 3s minimum
 
 @dataclass

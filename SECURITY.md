@@ -17,7 +17,7 @@ Two macOS permissions, nothing more:
 | Permission | Why | Scope |
 |------------|-----|-------|
 | **Microphone** | Record voice for transcription | Active only during recording |
-| **Accessibility** | Detect global hotkey and keyboard shortcuts | Monitors key events for hotkey, TTS shortcut, and text shortcuts |
+| **Accessibility** | Detect global hotkey and keyboard shortcuts | Monitors key events for the recording hotkey and recording-mode key suppression |
 
 No other permissions. The app does not access contacts, location, camera, or any other system resource.
 
@@ -27,7 +27,7 @@ No other permissions. The app does not access contacts, location, camera, or any
 |----------|-------------|-------|
 | User audio | Trusted | Captured locally, stays on device |
 | WhisperKit server | Trusted | Runs on localhost if selected; not started by default |
-| Kokoro TTS | Trusted | In-process MLX, no network |
+| Local Gemma cleanup | Trusted | In-process MLX cleanup, no network |
 | Grammar backends | Trusted | All run on localhost or on-device |
 | Config file (`~/.whisper/config.toml`) | Trusted | User-controlled, local filesystem |
 | Backup directory (`~/.whisper/`) | Trusted | Local, user-readable only |

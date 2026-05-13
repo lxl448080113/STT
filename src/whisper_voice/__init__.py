@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """
-Local Whisper - Local voice transcription with grammar correction for macOS
+Local Whisper Lite - Local Chinese voice input for macOS.
 
-Double-tap Right Option -> speak -> tap to stop -> polished text copied to clipboard.
-All processing runs locally. No internet. No cloud. No tracking.
+Double-tap Right Option -> record -> tap to stop -> local ASR -> light cleanup ->
+paste at the cursor. All processing runs locally.
 """
 
 from importlib.metadata import PackageNotFoundError, version

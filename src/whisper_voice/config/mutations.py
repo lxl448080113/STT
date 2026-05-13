@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """
-Config mutation functions: replacements, backend switching, field updates.
+Config mutation functions: replacements and field updates.
 """
 
 import fcntl
@@ -105,31 +105,6 @@ def remove_replacement(spoken: str) -> bool:
     return _write_replacements_rules(snapshot)
 
 
-def update_config_backend(new_backend: str) -> bool:
-    """Update grammar backend in-memory AND persist to TOML file."""
-    from .loader import _config_lock, get_config
-    config = get_config()
-    with _config_lock:
-        config.grammar.backend = new_backend
-        config.grammar.enabled = (new_backend != "none")
-    try:
-        fd = os.open(str(_schema.CONFIG_FILE), os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            content = _schema.CONFIG_FILE.read_text()
-            content = _replace_in_section(content, "grammar", "backend", _serialize_toml_value(new_backend))
-            enabled_val = "false" if new_backend == "none" else "true"
-            content = _replace_in_section(content, "grammar", "enabled", enabled_val)
-            _schema.CONFIG_FILE.write_text(content)
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            os.close(fd)
-        return True
-    except Exception as e:
-        print(f"Config write failed: {e}", file=sys.stderr)
-        return False
-
-
 def update_config_field(section: str, key: str, value) -> bool:
     """Update a single config field in-memory AND persist to TOML.
 
@@ -149,6 +124,93 @@ def update_config_field(section: str, key: str, value) -> bool:
             content = _schema.CONFIG_FILE.read_text()
             toml_value = _serialize_toml_value(value)
             content = _replace_in_section(content, section, key, toml_value)
+            if section == "text_enhancement":
+                content = re.sub(
+                    r"(?m)^\s*idle_unload_seconds\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
+                content = re.sub(
+                    r"(?m)^\s*always_cleanup\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
+                content = re.sub(
+                    r"(?m)^\s*min_cleanup_chars\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
+                content = re.sub(
+                    r"(?m)^\s*prewarm_after_asr_seconds\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
+            _schema.CONFIG_FILE.write_text(content)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        return True
+    except Exception as e:
+        print(f"Config write failed: {e}", file=sys.stderr)
+        return False
+
+
+def update_config_fields(changes: list[dict]) -> bool:
+    """Update multiple config fields in-memory and persist them with one write."""
+    from .loader import _config_lock, get_config
+
+    normalized: list[tuple[str, str, object]] = []
+    config = get_config()
+    for change in changes:
+        section = str(change.get("section", "")).strip()
+        key = str(change.get("key", "")).strip()
+        if not section or not key:
+            return False
+        section_obj = getattr(config, section, None)
+        if section_obj is None or not hasattr(section_obj, key):
+            return False
+        normalized.append((section, key, change.get("value")))
+
+    with _config_lock:
+        for section, key, value in normalized:
+            setattr(getattr(config, section), key, value)
+
+    try:
+        fd = os.open(str(_schema.CONFIG_FILE), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            content = _schema.CONFIG_FILE.read_text()
+            touched_text_enhancement = False
+            for section, key, value in normalized:
+                content = _replace_in_section(
+                    content,
+                    section,
+                    key,
+                    _serialize_toml_value(value),
+                )
+                if section == "text_enhancement":
+                    touched_text_enhancement = True
+            if touched_text_enhancement:
+                content = re.sub(
+                    r"(?m)^\s*idle_unload_seconds\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
+                content = re.sub(
+                    r"(?m)^\s*always_cleanup\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
+                content = re.sub(
+                    r"(?m)^\s*min_cleanup_chars\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
+                content = re.sub(
+                    r"(?m)^\s*prewarm_after_asr_seconds\s*=\s*[^\n]+\n?",
+                    "",
+                    content,
+                )
             _schema.CONFIG_FILE.write_text(content)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)

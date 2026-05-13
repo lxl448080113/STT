@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import UserNotifications
+import Foundation
 
 // MARK: - Shared app state (singleton for delegate bridge)
 
@@ -13,9 +14,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var overlayController: OverlayWindowController?
     private var wakeObserver: NSObjectProtocol?
 
+    private func ensureServiceRunning() {
+        let whPath = AppDirectories.whBin
+        guard FileManager.default.isExecutableFile(atPath: whPath) else { return }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: whPath)
+            process.arguments = ["start"]
+            do {
+                try process.run()
+            } catch {
+                return
+            }
+            process.waitUntilExit()
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let state = sharedAppState
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        ensureServiceRunning()
 
         Task { @MainActor in
             state.setupIPC()
@@ -25,9 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
 
             self.installSleepWakeObservers(for: state)
 
-            if !OnboardingFlag.hasCompleted {
-                OnboardingPresenter.shared.present(with: state)
-            }
+            OnboardingFlag.markCompleted()
         }
     }
 

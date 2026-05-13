@@ -45,6 +45,11 @@ class IPCServer:
         """Register callback invoked when a new client connects."""
         self._on_connect = callback
 
+    def has_client(self) -> bool:
+        """Whether a Swift UI client is currently connected."""
+        with self._client_lock:
+            return self._client is not None
+
     def send(self, msg: dict):
         """Thread-safe send. Drops the client on timeout or failure.
 

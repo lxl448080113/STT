@@ -48,22 +48,36 @@ def _replace_in_section(content: str, section: str, key: str, new_value: str) ->
     in_section = False
     key_pattern = re.compile(rf'^(\s*{re.escape(key)}\s*=\s*).*$')
 
-    for i, line in enumerate(lines):
+    i = 0
+    while i < len(lines):
+        line = lines[i]
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
             in_section = stripped == f"[{section}]"
             if in_section:
                 section_header_idx = len(result)
             result.append(line)
+            i += 1
             continue
         if in_section and stripped and not stripped.startswith("#"):
             match = key_pattern.match(line)
             if match:
                 if not replaced:
-                    result.append(f"{match.group(1)}{new_value}\n")
+                    suffix = "\n" if not str(new_value).endswith("\n") else ""
+                    result.append(f"{match.group(1)}{new_value}{suffix}")
                     replaced = True
+                if '"""' in line and line.count('"""') == 1:
+                    i += 1
+                    while i < len(lines):
+                        if '"""' in lines[i]:
+                            break
+                        i += 1
+                    i += 1
+                else:
+                    i += 1
                 continue
         result.append(line)
+        i += 1
 
     # Key not found in section - append it after the section header
     if replaced:
@@ -86,6 +100,10 @@ def _serialize_toml_value(value) -> str:
         return str(value)
     if isinstance(value, float):
         return str(value)
+    text = str(value)
+    if "\n" in text:
+        escaped = text.replace('"""', '\\"\\"\\"')
+        return f'"""\n{escaped}\n"""'
     # String: escape backslashes and quotes, wrap in double quotes
-    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'

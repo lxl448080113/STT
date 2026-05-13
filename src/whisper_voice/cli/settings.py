@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Soroush Yousefpour
-"""Backend, engine, and replacement management commands."""
+"""Text enhancement, engine, and replacement management commands."""
 
 import sys
 
@@ -18,12 +18,12 @@ from .lifecycle import (
 
 
 def cmd_backend(args: list):
-    """Show or switch backend."""
+    """Show or toggle the only supported text enhancement backend."""
     backends = _list_backends()
 
     if not args:
         # Show current + list available
-        current = _read_config_backend() or "none"
+        current = _read_config_backend() or "off"
         print(f"  {C_DIM}current:{C_RESET} {C_CYAN}{current}{C_RESET}")
         print()
         if backends:
@@ -31,13 +31,13 @@ def cmd_backend(args: list):
             for bid, info in backends.items():
                 marker = f" {C_GREEN}(active){C_RESET}" if bid == current else ""
                 print(f"    {C_CYAN}{bid}{C_RESET}  {C_DIM}{info.description}{C_RESET}{marker}")
-            print(f"    {C_CYAN}none{C_RESET}  {C_DIM}transcription only, no grammar{C_RESET}")
+            print(f"    {C_CYAN}off{C_RESET}  {C_DIM}只保留语音转文字，不做文本清理{C_RESET}")
         else:
-            print(f"  {C_DIM}Could not load backend list{C_RESET}")
+            print(f"  {C_DIM}Could not load cleanup backend list{C_RESET}")
         return
 
     new_backend = args[0]
-    valid_ids = set(backends.keys()) | {"none"}
+    valid_ids = set(backends.keys()) | {"none", "off"}
     if new_backend not in valid_ids:
         available = ", ".join(sorted(valid_ids))
         print(f"{C_RED}Unknown backend: {new_backend}{C_RESET}", file=sys.stderr)
@@ -47,7 +47,7 @@ def cmd_backend(args: list):
     if not _write_config_backend(new_backend):
         sys.exit(1)
 
-    print(f"{C_GREEN}Backend set to:{C_RESET} {new_backend}")
+    print(f"{C_GREEN}Text enhancement set to:{C_RESET} {new_backend}")
 
     running, _ = _is_running()
     if running:

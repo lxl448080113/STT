@@ -45,12 +45,17 @@ htmlcov/
 
 # Logs
 *.log
+*.sock
+*.lock
 
 # Swift
 .build/
 .swiftpm/
 *.xcuserstate
 xcuserdata/
+
+# Local runtime data
+.whisper/
 
 # Reviews and scratch
 .reviews/

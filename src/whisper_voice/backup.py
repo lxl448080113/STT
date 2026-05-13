@@ -100,6 +100,9 @@ class Backup:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         return self._history_dir / f"{ts}.txt"
 
+    def _history_enabled(self) -> bool:
+        return get_config().backup.history_limit > 0
+
     def save_audio(self, data: np.ndarray) -> Optional[Path]:
         """Save audio data to WAV file.
 
@@ -130,18 +133,20 @@ class Backup:
                     w.setframerate(config.audio.sample_rate)
                     w.writeframes(audio_bytes)
 
-                # Also write a timestamped copy to audio_history/
-                try:
-                    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-                    history_path = self._audio_history_dir / f"{ts}.wav"
-                    with wave.open(str(history_path), 'wb') as w:
-                        w.setnchannels(1)
-                        w.setsampwidth(2)
-                        w.setframerate(config.audio.sample_rate)
-                        w.writeframes(audio_bytes)
-                    self._prune_audio_history()
-                except Exception as e:
-                    log(f"Audio history save warning: {e}", "WARN")
+                # Lite mode can disable rolling history and only keep the
+                # canonical last_recording.wav for retry/copy-last flows.
+                if self._history_enabled():
+                    try:
+                        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                        history_path = self._audio_history_dir / f"{ts}.wav"
+                        with wave.open(str(history_path), 'wb') as w:
+                            w.setnchannels(1)
+                            w.setsampwidth(2)
+                            w.setframerate(config.audio.sample_rate)
+                            w.writeframes(audio_bytes)
+                        self._prune_audio_history()
+                    except Exception as e:
+                        log(f"Audio history save warning: {e}", "WARN")
 
                 return self.audio_path
             except Exception as e:
@@ -183,6 +188,8 @@ class Backup:
 
     def save_history(self, raw_text: str, final_text: str):
         """Save raw + final transcript for this session."""
+        if not self._history_enabled():
+            return
         if not raw_text and not final_text:
             return
         raw_text = raw_text or ""
@@ -261,6 +268,8 @@ class Backup:
 
         Returns a list of dicts with keys: path, timestamp, raw, fixed.
         """
+        if not self._history_enabled():
+            return self._get_last_entry()
         results = []
         try:
             txt_files = sorted(
@@ -301,6 +310,8 @@ class Backup:
 
         Returns a list of dicts with keys: path, timestamp.
         """
+        if not self._history_enabled():
+            return []
         results = []
         try:
             wav_files = sorted(
@@ -322,6 +333,8 @@ class Backup:
 
     def _prune_text_history(self):
         """Remove oldest text history files, keeping history_limit most recent."""
+        if not self._history_enabled():
+            return
         try:
             limit = get_config().backup.history_limit
             txt_files = sorted(
@@ -336,3 +349,26 @@ class Backup:
                     pass
         except Exception:
             pass  # Non-critical; don't let pruning failures break anything
+
+    def _get_last_entry(self) -> list:
+        """Return a synthetic single-entry history from the last saved files."""
+        text = self.get_text()
+        if not text:
+            return []
+
+        try:
+            raw = self.raw_path.read_text(encoding='utf-8') if self.raw_path.exists() else text
+        except Exception:
+            raw = text
+
+        try:
+            ts = datetime.fromtimestamp(self.text_path.stat().st_mtime)
+        except Exception:
+            ts = datetime.now()
+
+        return [{
+            "path": self.text_path,
+            "timestamp": ts,
+            "raw": raw,
+            "fixed": text,
+        }]

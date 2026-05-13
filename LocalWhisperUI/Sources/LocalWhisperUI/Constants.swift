@@ -9,4 +9,5 @@ enum AppDirectories {
     static let text: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/history")
     static let audio: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/audio_history")
     static let config: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/config.toml")
+    static let whBin: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/bin/wh")
 }

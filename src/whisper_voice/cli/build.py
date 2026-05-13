@@ -13,15 +13,36 @@ from .lifecycle import _is_running, cmd_start, cmd_stop
 
 
 def _local_whisper_ui_dir() -> Path:
-    """Return the LocalWhisperUI Swift package source directory (repo root)."""
-    # This file is at src/whisper_voice/cli/build.py
-    # parents: [0]=cli/, [1]=whisper_voice/, [2]=src/, [3]=project root
-    return Path(__file__).parent.parent.parent.parent / "LocalWhisperUI"
+    """Return the LocalWhisperUI Swift package source directory."""
+    candidates: list[Path] = []
+    cwd = Path.cwd()
+    candidates.extend([
+        cwd / "repo" / "LocalWhisperUI",
+        cwd / "LocalWhisperUI",
+        Path(__file__).resolve().parent.parent.parent.parent / "LocalWhisperUI",
+    ])
+    for parent in cwd.parents:
+        candidates.append(parent / "repo" / "LocalWhisperUI")
+        candidates.append(parent / "LocalWhisperUI")
+    seen: set[Path] = set()
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if (resolved / "Package.swift").exists():
+            return resolved
+    return Path(__file__).resolve().parent.parent.parent.parent / "LocalWhisperUI"
 
 
 def _local_whisper_ui_binary() -> Path:
-    """Return the expected path of the installed LocalWhisperUI binary."""
-    return Path.home() / ".whisper" / "LocalWhisperUI.app" / "Contents" / "MacOS" / "LocalWhisperUI"
+    """Return the expected path of the development LocalWhisperUI bundle executable."""
+    return _local_whisper_ui_bundle() / "Contents" / "MacOS" / "LocalWhisperUI"
+
+
+def _local_whisper_ui_bundle() -> Path:
+    """Return the development LocalWhisperUI.app bundle path."""
+    return _local_whisper_ui_dir().parent / "dist" / "LocalWhisperUI.app"
 
 
 def _local_whisper_ui_sources_newer_than_binary() -> bool:
@@ -39,36 +60,8 @@ def _local_whisper_ui_sources_newer_than_binary() -> bool:
     return False
 
 
-_LOCAL_WHISPER_UI_INFO_PLIST = """\
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleExecutable</key>
-    <string>LocalWhisperUI</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.local-whisper.ui</string>
-    <key>CFBundleName</key>
-    <string>Local Whisper</string>
-    <key>CFBundleVersion</key>
-    <string>1.6.1</string>
-    <key>CFBundleShortVersionString</key>
-    <string>1.6.1</string>
-    <key>NSPrincipalClass</key>
-    <string>NSApplication</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-</dict>
-</plist>
-"""
-
-
 def _build_local_whisper_ui(swift: str) -> bool:
-    """Build the LocalWhisperUI Swift package and assemble the .app bundle.
+    """Build the LocalWhisperUI Swift package.
 
     Returns True on success, False on failure.
     """
@@ -86,23 +79,59 @@ def _build_local_whisper_ui(swift: str) -> bool:
         print(f"{C_RED}LocalWhisperUI build failed{C_RESET}", file=sys.stderr)
         return False
 
-    # Assemble .app bundle
     built_binary = ui_dir / ".build" / "release" / "LocalWhisperUI"
     if not built_binary.exists():
         print(f"{C_RED}Built binary not found: {built_binary}{C_RESET}", file=sys.stderr)
         return False
 
-    macos_dir = Path.home() / ".whisper" / "LocalWhisperUI.app" / "Contents" / "MacOS"
+    bundle_root = _local_whisper_ui_bundle()
+    macos_dir = bundle_root / "Contents" / "MacOS"
+    resources_dir = bundle_root / "Contents" / "Resources"
     macos_dir.mkdir(parents=True, exist_ok=True)
+    resources_dir.mkdir(parents=True, exist_ok=True)
 
     dest_binary = macos_dir / "LocalWhisperUI"
     shutil.copy2(str(built_binary), str(dest_binary))
     dest_binary.chmod(0o755)
 
-    info_plist_path = macos_dir.parent / "Info.plist"
-    info_plist_path.write_text(_LOCAL_WHISPER_UI_INFO_PLIST)
+    info_plist = bundle_root / "Contents" / "Info.plist"
+    info_plist.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>LocalWhisperUI</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.local-whisper.ui</string>
+    <key>CFBundleName</key>
+    <string>Local Whisper UI</string>
+    <key>CFBundleDisplayName</key>
+    <string>Local Whisper UI</string>
+    <key>CFBundleVersion</key>
+    <string>1.6.1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.6.1</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+</dict>
+</plist>
+""",
+        encoding="utf-8",
+    )
+    icon_src = ui_dir.parent / "src" / "whisper_voice" / "assets" / "LocalWhisper.icns"
+    if icon_src.exists():
+        shutil.copy2(str(icon_src), str(resources_dir / "AppIcon.icns"))
 
-    print(f"{C_GREEN}LocalWhisperUI built:{C_RESET} {macos_dir.parent.parent}")
+    print(f"{C_GREEN}LocalWhisperUI built:{C_RESET} {bundle_root}")
     return True
 
 

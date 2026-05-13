@@ -11,7 +11,6 @@ struct OutputPanel: View {
                 overlaySection
                 deliverySection
                 feedbackSection
-                historySection
             }
             .formStyle(.grouped)
         }
@@ -21,17 +20,17 @@ struct OutputPanel: View {
 
     private var overlaySection: some View {
         Section {
-            Toggle("Show floating overlay", isOn: Binding(
+            Toggle("显示悬浮提示", isOn: Binding(
                 get: { appState.config.ui.showOverlay },
                 set: { v in
                     appState.config.ui.showOverlay = v
                     appState.ipcClient?.sendConfigUpdate(section: "ui", key: "show_overlay", value: v)
                 }
             ))
-            .help("A glassy pill near the bottom of the screen showing live recording state.")
+            .help("在屏幕底部附近显示一个悬浮状态条，提示录音、识别和清理进度。")
 
             if appState.config.ui.showOverlay {
-                LabeledContent("Opacity") {
+                LabeledContent("透明度") {
                     HStack {
                         Slider(value: Binding(
                             get: { appState.config.ui.overlayOpacity },
@@ -48,8 +47,8 @@ struct OutputPanel: View {
         } header: {
             SettingsSectionHeader(
                 symbol: "rectangle.on.rectangle",
-                title: "Live overlay",
-                description: "What appears on-screen while recording, transcribing, or speaking."
+                title: "悬浮提示",
+                description: "录音、识别和清理文本时在屏幕上显示的状态提示。"
             )
         }
     }
@@ -58,21 +57,30 @@ struct OutputPanel: View {
 
     private var deliverySection: some View {
         Section {
-            Toggle("Paste at cursor", isOn: Binding(
+            Toggle("自动粘贴到光标位置", isOn: Binding(
                 get: { appState.config.ui.autoPaste },
                 set: { v in
                     appState.config.ui.autoPaste = v
                     appState.ipcClient?.sendConfigUpdate(section: "ui", key: "auto_paste", value: v)
                 }
             ))
-            .help("Pastes the transcription directly where your cursor is. Your clipboard is preserved.")
+            .help("把转写结果直接粘贴到当前光标所在的输入位置。")
+
+            Toggle("同时保留到剪贴板", isOn: Binding(
+                get: { appState.config.ui.copyToClipboard },
+                set: { v in
+                    appState.config.ui.copyToClipboard = v
+                    appState.ipcClient?.sendConfigUpdate(section: "ui", key: "copy_to_clipboard", value: v)
+                }
+            ))
+            .help("开启后，自动粘贴完成后，最新转写结果也会继续保留在剪贴板里。")
         } header: {
             SettingsSectionHeader(
                 symbol: "doc.on.clipboard",
-                title: "Delivery",
+                title: "输出方式",
                 description: appState.config.ui.autoPaste
-                    ? "Transcription pastes at the cursor, then your clipboard is restored."
-                    : "Transcription is copied to the clipboard so you can paste manually."
+                    ? "转写结果会自动粘贴到光标位置，也可以选择同时保留到剪贴板。"
+                    : "转写结果只复制到剪贴板，由你手动粘贴。"
             )
         }
     }
@@ -81,71 +89,30 @@ struct OutputPanel: View {
 
     private var feedbackSection: some View {
         Section {
-            Toggle("Play sounds", isOn: Binding(
+            Toggle("播放提示音", isOn: Binding(
                 get: { appState.config.ui.soundsEnabled },
                 set: { v in
                     appState.config.ui.soundsEnabled = v
                     appState.ipcClient?.sendConfigUpdate(section: "ui", key: "sounds_enabled", value: v)
                 }
             ))
-            .help("Subtle start/stop chimes and an error blip.")
+            .help("录音开始、结束和出错时播放轻提示音。")
 
-            Toggle("Show notifications", isOn: Binding(
+            Toggle("显示系统通知", isOn: Binding(
                 get: { appState.config.ui.notificationsEnabled },
                 set: { v in
                     appState.config.ui.notificationsEnabled = v
                     appState.ipcClient?.sendConfigUpdate(section: "ui", key: "notifications_enabled", value: v)
                 }
             ))
-            .help("System notifications for completion and errors.")
+            .help("在完成或报错时显示 macOS 系统通知。")
         } header: {
             SettingsSectionHeader(
                 symbol: "bell.badge",
-                title: "Feedback",
-                description: "Audio cues and macOS notifications."
+                title: "反馈提示",
+                description: "提示音和 macOS 通知。"
             )
         }
     }
 
-    // MARK: - History
-
-    private var historySection: some View {
-        Section {
-            LabeledContent("Keep entries") {
-                HStack(spacing: Theme.Spacing.xs + 2) {
-                    DeferredIntTextField(
-                        label: "100",
-                        initialValue: appState.config.backup.historyLimit
-                    ) { value in
-                        let clamped = min(max(value, 1), 1000)
-                        appState.config.backup.historyLimit = clamped
-                        appState.ipcClient?.sendConfigUpdate(section: "backup", key: "history_limit", value: clamped)
-                    }
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 70)
-                    Stepper("",
-                        value: Binding(
-                            get: { appState.config.backup.historyLimit },
-                            set: { v in
-                                appState.config.backup.historyLimit = v
-                                appState.ipcClient?.sendConfigUpdate(section: "backup", key: "history_limit", value: v)
-                            }
-                        ),
-                        in: 1...1000
-                    )
-                    .labelsHidden()
-                    Text("of 1,000 max")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .help("Number of past transcriptions to keep on disk and show in the menu (1 to 1,000).")
-        } header: {
-            SettingsSectionHeader(
-                symbol: "clock.arrow.circlepath",
-                title: "History",
-                description: "Past transcriptions live at ~/.whisper/history."
-            )
-        }
-    }
 }

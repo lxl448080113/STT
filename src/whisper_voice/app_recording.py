@@ -70,6 +70,10 @@ class RecordingMixin:
         if key != self._record_key:
             return
 
+        # Prime the ASR model as soon as the user touches the hotkey so the
+        # first transcription after an idle unload has less cold-start delay.
+        self._prime_transcriber_async("hotkey")
+
         # Ignore key-repeat spam.
         if self._key_pressed:
             return
@@ -137,7 +141,10 @@ class RecordingMixin:
 
     def _cancel_recording(self):
         """Cancel recording without processing or saving."""
-        self._hold_recording = False
+        with self._state_lock:
+            self._hold_recording = False
+            self._recording_grammar_prewarm_requested = False
+        self._cancel_recording_grammar_prewarm("cancel")
         if self._key_interceptor:
             self._key_interceptor.set_recording_active(False)
         if self._max_timer:
@@ -146,31 +153,25 @@ class RecordingMixin:
         if not self.recorder.recording:
             return
         self.recorder.stop()
-        self.recorder.start_monitoring()
         self._current_status = "Ready"
         self._send_state_update()
 
     def _start_recording(self):
         """Start audio recording."""
-        # Stop TTS immediately if speaking (recording takes priority)
-        if self._tts_processor and self._tts_processor.is_speaking():
-            self._tts_processor.stop()
-
         with self._state_lock:
             if self._busy or not self._ready:
                 return
             if self.recorder.recording:
                 return
-
-            if not self.recorder.start():
-                log("Mic error", "ERR")
-                self._send_state_error("Mic error")
-                play_sound("Basso")
-                threading.Timer(
-                    2.0,
-                    lambda: self._reset_to_idle() if not self._busy and not self.recorder.recording else None,
-                ).start()
-                return
+        if not self.recorder.start():
+            log("Mic error", "ERR")
+            self._send_state_error("Mic error")
+            play_sound("Basso")
+            threading.Timer(
+                2.0,
+                lambda: self._reset_to_idle() if not self._busy and not self.recorder.recording else None,
+            ).start()
+            return
 
         if self._key_interceptor:
             self._key_interceptor.set_recording_active(True)
@@ -181,7 +182,19 @@ class RecordingMixin:
         self._send_state_update()
 
         # Start duration update thread
+        self._recording_grammar_prewarm_requested = False
         threading.Thread(target=self._update_duration, daemon=True).start()
+
+        # If the user is still speaking after the cleanup gate threshold,
+        # start warming Gemma in the background so post-processing is faster.
+        te = self.config.text_enhancement
+        threshold = float(getattr(te, "min_cleanup_recording_seconds", 0.0) or 0.0)
+        if (
+            te.enabled
+            and threshold > 0.0
+            and (te.force_cleanup or te.auto_cleanup)
+        ):
+            self._schedule_recording_grammar_prewarm(threshold)
 
         # Start max duration timer
         if self.config.audio.max_duration > 0:
@@ -196,7 +209,10 @@ class RecordingMixin:
         """Stop recording and process audio."""
         import numpy as np
 
-        self._hold_recording = False
+        with self._state_lock:
+            self._hold_recording = False
+            self._recording_grammar_prewarm_requested = False
+        self._cancel_recording_grammar_prewarm("stop")
         if self._key_interceptor:
             self._key_interceptor.set_recording_active(False)
         if self._max_timer:
@@ -208,48 +224,51 @@ class RecordingMixin:
                 return
             if self._busy:
                 return
-
-            try:
-                audio = self.recorder.stop()
-            except Exception as e:
-                log(f"Recorder stop error: {e}", "ERR")
-                self._send_state_error("Record error")
-                play_sound("Basso")
-                threading.Timer(2.0, self._reset_to_idle).start()
-                self.recorder.start_monitoring()
-                return
-
-            dur = len(audio) / self.config.audio.sample_rate if len(audio) > 0 else 0
-
-            # Reject empty recordings
-            if len(audio) == 0:
-                log("No audio captured", "WARN")
-                self._send_state_error("No audio")
-                play_sound("Basso")
-                threading.Timer(2.0, self._reset_to_idle).start()
-                self.recorder.start_monitoring()
-                return
-
-            # Detect all-zeros audio (mic permission issue)
-            if np.max(np.abs(audio)) == 0:
-                log("Mic returned silence - check microphone permissions in System Settings", "ERR")
-                self._send_state_error("Mic permission?")
-                play_sound("Basso")
-                threading.Timer(2.0, self._reset_to_idle).start()
-                self.recorder.start_monitoring()
-                return
-
-            # Check min_duration
-            if self.config.audio.min_duration > 0 and dur < self.config.audio.min_duration:
-                log(f"Too short ({dur:.1f}s)", "WARN")
-                self._send_state_error("Too short")
-                play_sound("Basso")
-                threading.Timer(2.0, self._reset_to_idle).start()
-                self.recorder.start_monitoring()
-                return
-
-            log(f"Recorded {dur:.1f}s", "OK")
             self._busy = True
+        try:
+            audio = self.recorder.stop()
+        except Exception as e:
+            log(f"Recorder stop error: {e}", "ERR")
+            with self._state_lock:
+                self._busy = False
+            self._send_state_error("Record error")
+            play_sound("Basso")
+            threading.Timer(2.0, self._reset_to_idle).start()
+            return
+
+        dur = len(audio) / self.config.audio.sample_rate if len(audio) > 0 else 0
+
+        # Reject empty recordings
+        if len(audio) == 0:
+            log("No audio captured", "WARN")
+            with self._state_lock:
+                self._busy = False
+            self._send_state_error("No audio")
+            play_sound("Basso")
+            threading.Timer(2.0, self._reset_to_idle).start()
+            return
+
+        # Detect all-zeros audio (mic permission issue)
+        if np.max(np.abs(audio)) == 0:
+            log("Mic returned silence - check microphone permissions in System Settings", "ERR")
+            with self._state_lock:
+                self._busy = False
+            self._send_state_error("Mic permission?")
+            play_sound("Basso")
+            threading.Timer(2.0, self._reset_to_idle).start()
+            return
+
+        # Check min_duration
+        if self.config.audio.min_duration > 0 and dur < self.config.audio.min_duration:
+            log(f"Too short ({dur:.1f}s)", "WARN")
+            with self._state_lock:
+                self._busy = False
+            self._send_state_error("Too short")
+            play_sound("Basso")
+            threading.Timer(2.0, self._reset_to_idle).start()
+            return
+
+        log(f"Recorded {dur:.1f}s", "OK")
 
         # Flip the pill to "Processing…" immediately so users get instant
         # feedback. Without this, the overlay sits on the last recording
@@ -266,12 +285,83 @@ class RecordingMixin:
             log(f"Max duration ({self.config.audio.max_duration}s) reached, stopping", "WARN")
             self._stop_recording()
 
+    def _prewarm_grammar_for_long_recording(self, generation: int, threshold: float):
+        """Warm Gemma while the user is still speaking on longer dictations."""
+        with self._state_lock:
+            valid = generation == self._recording_grammar_prewarm_generation
+            recording = self.recorder.recording
+            busy = self._busy
+            enabled = self.config.text_enhancement.enabled
+            already_requested = self._recording_grammar_prewarm_requested
+            self._recording_grammar_prewarm_timer = None
+        log(
+            f"[timer_fire] type=recording_gemma_prewarm generation={generation} valid={str(valid).lower()}",
+            "INFO",
+        )
+        if not valid:
+            log(
+                f"[timer_skip] type=recording_gemma_prewarm generation={generation} reason=stale",
+                "INFO",
+            )
+            return
+        if not recording or busy or not enabled:
+            reason = "recording_stopped"
+            if busy:
+                reason = "busy"
+            elif not enabled:
+                reason = "text_enhancement_disabled"
+            log(
+                f"[timer_skip] type=recording_gemma_prewarm generation={generation} reason={reason}",
+                "INFO",
+            )
+            return
+        if threshold <= 0.0:
+            return
+        if already_requested:
+            return
+        with self._state_lock:
+            if self._recording_grammar_prewarm_requested:
+                return
+            self._recording_grammar_prewarm_requested = True
+        log(
+            f"Gemma prewarm scheduled: recording longer than {threshold:.1f}s",
+            "INFO",
+        )
+        self._prime_grammar_async(f"recording longer than {threshold:.1f}s")
+
+    def _trigger_recording_grammar_prewarm_now(self, threshold: float):
+        """Immediate prewarm path used by the duration-update loop."""
+        with self._state_lock:
+            if self._recording_grammar_prewarm_requested:
+                return
+            self._recording_grammar_prewarm_requested = True
+        log(
+            f"[timer_fire] type=recording_gemma_prewarm generation=live valid=true",
+            "INFO",
+        )
+        log(
+            f"Gemma prewarm scheduled: recording longer than {threshold:.1f}s",
+            "INFO",
+        )
+        self._prime_grammar_async(f"recording longer than {threshold:.1f}s")
+
     def _update_duration(self):
         """Send state updates with current duration and RMS while recording."""
         warned_long = False
         while self.recorder.recording:
             dur = self.recorder.duration
             level = self.recorder.rms_level
+            te = self.config.text_enhancement
+            threshold = float(getattr(te, "min_cleanup_recording_seconds", 0.0) or 0.0)
+            with self._state_lock:
+                prewarm_requested = self._recording_grammar_prewarm_requested
+            if (
+                te.enabled
+                and threshold > 0.0
+                and dur > threshold
+                and not prewarm_requested
+            ):
+                self._trigger_recording_grammar_prewarm_now(threshold)
             if dur > 1800 and not warned_long:
                 log("Recording is very long (>30 min) - consider stopping to avoid memory issues", "WARN")
                 warned_long = True

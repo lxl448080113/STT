@@ -1,40 +1,77 @@
 #!/bin/bash
 #
-# Install Local Whisper.app to /Applications and set as Login Item
-#
-# Usage: ./scripts/install_app.sh
-# Requires: dist/Local Whisper.app to exist (run build_app.sh first)
+# Install the built Local Whisper.app into ~/Applications and wire LaunchAgent
+# to the bundled executable.
 #
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="$SCRIPT_DIR/dist/Local Whisper.app"
+TARGET_APP="$HOME/Applications/Local Whisper.app"
+PLIST="$HOME/Library/LaunchAgents/com.local-whisper.plist"
+SERVICE_EXEC="$TARGET_APP/Contents/MacOS/Local Whisper"
 
 if [[ ! -d "$APP_BUNDLE" ]]; then
     echo "Error: $APP_BUNDLE not found. Run ./scripts/build_app.sh first." >&2
     exit 1
 fi
 
-# Kill any running instance
-pkill -x "Local Whisper" 2>/dev/null || true
-pkill -f "whisper_voice" 2>/dev/null || true
-rm -f "$HOME/.whisper/service.lock"
-sleep 1
+mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents" "$HOME/.whisper"
 
-# Install to /Applications
-rm -rf "/Applications/Local Whisper.app"
-cp -r "$APP_BUNDLE" /Applications/
-echo "Installed: /Applications/Local Whisper.app"
+launchctl unload "$PLIST" >/dev/null 2>&1 || true
+pkill -x "Local Whisper" >/dev/null 2>&1 || true
+pkill -f "wh _run" >/dev/null 2>&1 || true
+pkill -x "LocalWhisperUI" >/dev/null 2>&1 || true
+rm -f "$HOME/.whisper/service.lock" "$HOME/.whisper/ipc.sock" "$HOME/.whisper/cmd.sock"
 
-TARGET_APP="/Applications/Local Whisper.app"
+rm -rf "$TARGET_APP"
+cp -R "$APP_BUNDLE" "$TARGET_APP"
+echo "Installed: $TARGET_APP"
 
-# Set Login Item
-osascript -e "tell application \"System Events\" to delete (login items whose name is \"Local Whisper\")" 2>/dev/null || true
-osascript -e "tell application \"System Events\" to make login item at end with properties {path:\"$TARGET_APP\", hidden:true}" 2>/dev/null && \
-    echo "Login Item set (starts automatically at login)" || \
-    echo "Warning: Could not set Login Item - add manually in System Settings → General → Login Items"
+cat > "$PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.local-whisper</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$SERVICE_EXEC</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>HF_HUB_CACHE</key>
+        <string>$HOME/.whisper/models</string>
+        <key>HF_HUB_DISABLE_TELEMETRY</key>
+        <string>1</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ExitTimeOut</key>
+    <integer>30</integer>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>StandardOutPath</key>
+    <string>$HOME/.whisper/service.log</string>
+    <key>StandardErrorPath</key>
+    <string>$HOME/.whisper/service.err.log</string>
+</dict>
+</plist>
+PLIST
 
-# Launch
+launchctl load "$PLIST" >/dev/null 2>&1 || launchctl bootstrap "gui/$(id -u)" "$PLIST" >/dev/null 2>&1 || true
+launchctl kickstart -k "gui/$(id -u)/com.local-whisper" >/dev/null 2>&1 || launchctl start com.local-whisper >/dev/null 2>&1 || true
+
 open "$TARGET_APP"
 echo "Local Whisper launched"

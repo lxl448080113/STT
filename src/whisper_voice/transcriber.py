@@ -1,22 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """
-Transcription module for Local Whisper.
+Transcription wrapper for Local Whisper Lite.
 
-This module provides a unified interface to transcription engines.
-The engine is selected based on the [transcription] configuration.
-
-Supported engines:
-- qwen3_asr: On-device MLX transcription via Qwen3-ASR (default)
-- whisperkit: Local WhisperKit server
-
-Usage:
-    from whisper_voice.transcriber import Transcriber
-
-    t = Transcriber()
-    if t.start():
-        text, error = t.transcribe(path)
-    t.close()
+Lite build only supports the local ``qwen3_asr_zh`` engine. No WhisperKit,
+Parakeet, or other transcription backend is available in this build.
 """
 
 from pathlib import Path
@@ -28,17 +16,15 @@ from .utils import log
 
 
 class Transcriber:
-    """
-    Unified transcription interface.
+    """Lifecycle wrapper around the single supported Lite ASR engine."""
 
-    Wraps the configured engine and provides a consistent API.
-    """
-
-    def __init__(self, engine_id: str = None):
-        if engine_id is None:
-            engine_id = get_config().transcription.engine
+    def __init__(self, engine_id: str | None = None):
+        config = get_config()
+        engine_id = engine_id or config.transcription.engine or "qwen3_asr_zh"
+        if engine_id != "qwen3_asr_zh":
+            raise ValueError(f"Lite build only supports qwen3_asr_zh, got: {engine_id}")
         try:
-            self._engine: TranscriptionEngine = create_engine(engine_id)
+            self._engine: TranscriptionEngine = create_engine("qwen3_asr_zh")
             log(f"Transcription engine: {self._engine.name}", "INFO")
         except ValueError as e:
             log(f"Failed to create transcription engine '{engine_id}': {e}", "ERR")
@@ -75,8 +61,11 @@ class Transcriber:
         """Reload engine if it was unloaded. Returns True if ready."""
         if self._engine.running():
             return True
-        log("Reloading transcription engine...", "INFO")
-        return self._engine.start()
+        log("Reloading Qwen3 ASR engine...", "INFO")
+        ok = self._engine.start()
+        if ok:
+            log("Qwen3 ASR engine ready", "OK")
+        return ok
 
     def reload(self) -> bool:
         """Force close + start. Use after an abandoned transcription to reset MLX state."""
@@ -90,11 +79,6 @@ class Transcriber:
     def close(self) -> None:
         """Release all engine resources."""
         self._engine.close()
-
-    @property
-    def supports_long_audio(self) -> bool:
-        """Whether the engine handles audio >28s natively without chunking."""
-        return self._engine.supports_long_audio
 
     @property
     def name(self) -> str:

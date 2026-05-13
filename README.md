@@ -5,11 +5,9 @@
 [![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-required-blue.svg)]()
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-blue.svg)]()
 
-On-device voice transcription, grammar correction, and text-to-speech for macOS. Runs on MLX, on Apple Silicon.
+On-device voice transcription and text cleanup for macOS. Runs on MLX, on Apple Silicon.
 
 Double-tap to record, tap to stop, and the text lands on your clipboard. Multiple transcription engines, pluggable grammar backends, all MLX-native. Nothing leaves your Mac.
-
-Optional text-to-speech reads any selection aloud with ⌥T. Multiple voices, streaming playback.
 
 <p align="center">
   <img src="assets/hero.png" width="600" alt="Local Whisper recording in Notes">
@@ -35,8 +33,6 @@ One command. The setup script installs dependencies, downloads core local models
 | Hold to record | Hold **Right Option** past double-tap threshold |
 | Stop and transcribe | Tap **Right Option** or **Space** |
 | Cancel | **Esc** |
-| Read selected text aloud | **⌥T** |
-| Stop speech | **⌥T** again or **Esc** |
 
 ---
 
@@ -44,11 +40,10 @@ One command. The setup script installs dependencies, downloads core local models
 
 - **On-device transcription** via MLX. Multiple engines, up to 20 minutes per recording.
 - **Grammar correction** with pluggable backends: Apple Intelligence, Ollama, LM Studio. Or disabled.
-- **Text-to-speech** reads any selected text aloud. Works in any app, multiple voices, streaming playback, offline via Kokoro MLX.
 - **Text replacements** for spoken-to-corrected mappings.
 - **Audio processing**: VAD, silence trimming, noise reduction, normalization.
 - **Keyboard shortcuts** for proofreading, rewriting, and prompt engineering on selected text.
-- **CLI**: `wh whisper`, `wh listen`, `wh transcribe` for scripting and automation.
+- **CLI**: `wh listen`, `wh transcribe` for scripting and automation.
 - **Native macOS UI**: menu bar, Liquid Glass overlay, and settings window.
 - **Auto-backup** of every recording and transcription.
 
@@ -56,18 +51,17 @@ One command. The setup script installs dependencies, downloads core local models
 
 | Shortcut | Action |
 |----------|--------|
-| **⌥T** | Read selected text aloud (again or Esc to stop) |
 | **Ctrl+Shift+G** | Proofread selected text |
 | **Ctrl+Shift+R** | Rewrite selected text |
 | **Ctrl+Shift+P** | Optimize selected text as an LLM prompt |
 
-Results go to clipboard. TTS plays through speakers.
+Results go to clipboard or paste directly at the cursor.
 
 ### Feedback
 
 - **Sounds**: Pop on start, Glass on success, Basso on failure
-- **Menu bar**: animated waveform (recording), speaker icon (speech)
-- **Overlay**: `0.0` recording · `···` processing · `Copied` done · `Failed` error · `Speaking...`
+- **Menu bar**: animated waveform and processing states
+- **Overlay**: `0.0` recording · `···` processing · `Copied` done · `Failed` error
 
 <p align="center">
   <img src="assets/overlay-recording.png" width="280" alt="Floating overlay during recording">
@@ -116,41 +110,6 @@ Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/Whisper
 | `base` / `base.en` | |
 | `small` / `small.en` | |
 | `whisper-large-v3-v20240930` | Best accuracy (default) |
-
----
-
-## Text-to-Speech
-
-Kokoro-82M via [kokoro-mlx](https://github.com/gabrimatic/kokoro-mlx). Runs in-process, no server, no network. Streaming playback starts before full synthesis completes.
-
-Toggle from the menu bar or Settings -> Voice. Activating the feature downloads the Kokoro voice model (~170 MB) and uses the spaCy `en_core_web_sm` dictionary plus system `espeak-ng`. Running `./setup.sh` while the toggle is on pre-fetches everything so the first speak has no wait.
-
-**Usage:**
-- **⌥T** on selected text in any app. Press ⌥T again, Esc, or start a recording to stop.
-- **CLI:** `wh whisper "text"`, `wh whisper --voice af_bella "text"`, or pipe stdin with `echo "hello" | wh whisper`.
-
-The overlay shows "Generating speech..." during synthesis, then "Speaking..." during playback. The shortcut is configurable via `tts.speak_shortcut` in config.
-
-### Voices
-
-Multiple presets available. Default is Sky (`af_sky`).
-
-| Voice | ID | Type |
-|-------|-----|------|
-| Heart | `af_heart` | American female |
-| Bella | `af_bella` | American female |
-| Nova | `af_nova` | American female |
-| Sky | `af_sky` (default) | American female |
-| Sarah | `af_sarah` | American female |
-| Nicole | `af_nicole` | American female |
-| Alice | `bf_alice` | British female |
-| Emma | `bf_emma` | British female |
-| Adam | `am_adam` | American male |
-| Echo | `am_echo` | American male |
-| Eric | `am_eric` | American male |
-| Liam | `am_liam` | American male |
-| Daniel | `bm_daniel` | British male |
-| George | `bm_george` | British male |
 
 ---
 
@@ -217,10 +176,6 @@ wh replace add "gonna" "going to"
 wh replace remove "gonna"
 wh replace on|off   # Enable or disable replacements
 wh replace import rules.csv   # Bulk-import rules (CSV, TSV, "a"="b", or a -> b)
-
-wh whisper "text"   # Speak text aloud via Kokoro TTS
-wh whisper --voice af_bella "text"
-echo "hello" | wh whisper
 
 wh listen           # Record until silence, output transcription
 wh listen 30        # Record up to 30 seconds
@@ -292,14 +247,8 @@ Sidebar layout with focused panels:
 | Panel | Covers |
 |-------|--------|
 | Recording | Trigger key, double-tap window, audio cleanup, duration limits |
-| Transcription | Engine picker plus per-engine sampling and decoding parameters |
-| Grammar | Master toggle, backend picker, per-backend connection and limits |
-| Voice | Text-to-speech voice and shortcut, dictation command help |
-| Vocabulary | Searchable replacement editor with import / export |
+| Transcription | Qwen ASR path, keep-alive, and local cleanup settings |
 | Output | Overlay, sounds, notifications, paste-at-cursor, history limit |
-| Shortcuts | Proofread / rewrite / prompt-engineer keybindings, full cheatsheet |
-| Activity | Sessions, words, 30-day chart, top words, top replacement triggers |
-| Advanced | Storage paths, service log, doctor, restart, update |
 | About | Version, credits, replay tutorial |
 
 <p align="center">
@@ -324,72 +273,39 @@ key = "alt_r"              # alt_r, alt_l, ctrl_r, ctrl_l, cmd_r, cmd_l,
 double_tap_threshold = 0.4 # seconds
 
 [transcription]
-engine = "parakeet_v3"    # "parakeet_v3" (default), "qwen3_asr", or "whisperkit"
+engine = "qwen3_asr_zh"
 
-[parakeet_v3]
-model = "mlx-community/parakeet-tdt-0.6b-v3"
-timeout = 0                 # 0 = no limit
-chunk_duration = 120.0      # 0 disables chunking
-overlap_duration = 15.0
-decoding = "greedy"         # "greedy" or "beam"
-beam_size = 5
-length_penalty = 0.013
-patience = 3.5
-duration_reward = 0.67
-local_attention = false
-local_attention_context_size = 256
-
-[qwen3_asr]
-model = "mlx-community/Qwen3-ASR-1.7B-bf16"
-timeout = 0                # 0 = no limit
-temperature = 0.0
-top_p = 1.0
-top_k = 0
-repetition_context_size = 100
-repetition_penalty = 1.2
-chunk_duration = 1200.0    # max chunk length in seconds
-max_tokens = 0             # 0 = auto from duration
-
-[whisper]
-model = "whisper-large-v3-v20240930"
-language = "auto"
-url = "http://localhost:50060/v1/audio/transcriptions"
-check_url = "http://localhost:50060/"
+[qwen3_asr_zh]
+model_path = "~/.whisper/models/qwen3-asr-1.7b-4bit"
+language = "zh"
 timeout = 0
-temperature = 0.0
-compression_ratio_threshold = 2.4
-no_speech_threshold = 0.6
-logprob_threshold = -1.0
-temperature_fallback_count = 5
-prompt_preset = "none"     # "none", "technical", "dictation", or "custom"
-prompt = ""                # used only when prompt_preset = "custom"
+keep_alive = true
+idle_unload_minutes = 5
 
 [grammar]
-backend = "apple_intelligence"  # "apple_intelligence", "ollama", or "lm_studio"
-enabled = false
+backend = "local_gemma"
+enabled = true
 
-[ollama]
-url = "http://localhost:11434/api/generate"
-check_url = "http://localhost:11434/"
-model = "gemma3:4b-it-qat"
-keep_alive = "60m"
-timeout = 0
-max_chars = 0
-max_predict = 0
-num_ctx = 0
-unload_on_exit = false
-
-[apple_intelligence]
-max_chars = 0
-timeout = 0
-
-[lm_studio]
-url = "http://localhost:1234/v1/chat/completions"
-check_url = "http://localhost:1234/"
-model = "google/gemma-3-4b"
-max_chars = 0
-max_tokens = 0
-timeout = 0
+[text_enhancement]
+enabled = true
+model_path = "~/.whisper/models/gemma-4-e2b-4bit"
+mode = "light_cleanup"
+keep_alive = true
+idle_unload_minutes = 1
+always_cleanup = false
+prompt = """你是一个中文语音输入文本清理器。
+你的任务是对语音识别结果做轻量清理：
+- 删除明显多余的语气词
+- 删除明显重复和卡顿
+- 做轻微语法修正
+- 保持原意
+- 保持原本说话风格
+- 不要扩写
+- 不要总结
+- 不要改成正式书面语
+- 不要添加原文没有的信息
+只输出清理后的文本。
+"""
 
 [replacements]
 enabled = false
@@ -419,20 +335,8 @@ sounds_enabled = true
 notifications_enabled = false
 auto_paste = false         # paste at cursor, preserving clipboard
 
-[shortcuts]
-enabled = true
-proofread = "ctrl+shift+g"
-rewrite = "ctrl+shift+r"
-prompt_engineer = "ctrl+shift+p"
-
-[tts]
-enabled = false            # toggle from Settings -> Voice or the menu bar
-provider = "kokoro"
-speak_shortcut = "alt+t"
-
-[kokoro_tts]
-model = "mlx-community/Kokoro-82M-bf16"
-voice = "af_sky"           # See voice table in README for all available presets
+[service]
+idle_unload_minutes = 5
 ```
 
 </details>
@@ -447,7 +351,6 @@ No network calls. Every component runs on-device or on localhost.
 |-----------|---------|
 | Parakeet-TDT v3 | In-process MLX |
 | Qwen3-ASR | In-process MLX |
-| Kokoro TTS | In-process MLX |
 | WhisperKit | localhost:50060 |
 | Apple Intelligence | On-device |
 | Ollama | localhost:11434 |
@@ -464,7 +367,6 @@ Python headless service (LaunchAgent). Swift owns all UI.
 ```
 Python (LaunchAgent, headless)
   ├── Recording, transcription, grammar, replacements, clipboard, hotkeys
-  ├── Text-to-Speech (Kokoro-82M, in-process)
   ├── IPC server at ~/.whisper/ipc.sock (Swift UI communication)
   ├── Command server at ~/.whisper/cmd.sock (CLI commands)
   ├── Pipeline watchdog (per-stage timeouts, skip-don't-freeze)
@@ -472,7 +374,7 @@ Python (LaunchAgent, headless)
 
 Swift (subprocess, all UI)
   ├── Menu bar with grammar submenus and transcription history
-  ├── Floating overlay pill (recording, processing, speaking states)
+  ├── Floating overlay pill (recording, processing, completion states)
   ├── NSWorkspace sleep/wake observer → resync_audio IPC
   └── Settings window (auto-fetches Ollama / LM Studio models on open)
 ```
@@ -588,7 +490,7 @@ Loading a model does **not** start the server.
 <details>
 <summary><strong>Slow first transcription</strong></summary>
 
-`setup.sh` pre-downloads and warms the built-in local models used by transcription and TTS. It does not pull Ollama or LM Studio models for you. Skip setup and the first transcription loads them on demand. After that, loaded from disk.
+`setup.sh` builds the Swift UI and installs dependencies, but does not auto-download your Qwen or Gemma models. Place the model folders locally, point `config.toml` at them, and the first request will lazy-load them.
 
 </details>
 
@@ -654,12 +556,7 @@ local-whisper/
 │       ├── RecordingPanel.swift     # Trigger key + audio cleanup
 │       ├── TranscriptionPanel.swift # Engine picker + per-engine params
 │       ├── GrammarPanel.swift       # Backend picker + Ollama / LM Studio / AI
-│       ├── VoicePanel.swift         # TTS + dictation commands
-│       ├── VocabularyPanel.swift    # Replacements editor (search, import / export)
 │       ├── OutputPanel.swift        # Overlay, sounds, notifications, paste, history
-│       ├── ShortcutsPanel.swift     # Text-transform keybindings + cheatsheet
-│       ├── ActivityPanel.swift      # Usage stats with 30-day chart
-│       ├── AdvancedPanel.swift      # Live status, storage, diagnostics, service control
 │       ├── AboutView.swift          # Hero, credits, links, replay tutorial
 │       ├── SharedViews.swift        # DeferredText fields, StatusPill, InlineNotice, headers
 │       └── Constants.swift
@@ -676,7 +573,7 @@ local-whisper/
     │   ├── build.py        # Swift UI build, restart
     │   ├── settings.py     # engine/backend/replace commands
     │   ├── editor.py       # Interactive config TUI
-    │   ├── client.py       # whisper/listen/transcribe socket client
+    │   ├── client.py       # listen/transcribe socket client
     │   ├── doctor.py       # wh doctor + wh update
     │   └── main.py         # help, version, cli_main dispatcher
     ├── config/             # Config package
@@ -692,12 +589,7 @@ local-whisper/
     ├── grammar.py          # Grammar backend factory
     ├── transcriber.py      # Engine routing
     ├── utils.py            # Helpers
-    ├── shortcuts.py        # Text transformation shortcuts
     ├── key_interceptor.py  # CGEvent tap
-    ├── tts_processor.py    # TTS shortcut handler
-    ├── tts/
-    │   ├── base.py         # TTSProvider base
-    │   └── kokoro_tts.py   # Kokoro provider (MLX)
     ├── engines/
     │   ├── base.py             # TranscriptionEngine base
     │   ├── parakeet.py         # Parakeet-TDT v3 (MLX, default)
@@ -725,7 +617,7 @@ Data stored in `~/.whisper/`:
 ├── last_transcription.txt  # Final text
 ├── audio_history/
 ├── history/                # Last 100 transcriptions
-└── models/                 # Parakeet-TDT, Qwen3-ASR, Kokoro TTS
+└── models/                 # Qwen3-ASR, Gemma cleanup
 ```
 
 </details>
@@ -734,7 +626,7 @@ Data stored in `~/.whisper/`:
 
 ## Credits
 
-[parakeet-mlx](https://github.com/senstella/parakeet-mlx) (MLX port of NVIDIA Parakeet) · [Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by [NVIDIA NeMo](https://github.com/NVIDIA/NeMo) · [qwen3-asr-mlx](https://github.com/gabrimatic/qwen3-asr-mlx) (MLX port of Qwen3-ASR) · [kokoro-mlx](https://github.com/gabrimatic/kokoro-mlx) (MLX port of Kokoro-82M) · [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) by [Qwen Team](https://qwen.ai) · [Kokoro-82M](https://github.com/remsky/Kokoro-FastAPI) · [WhisperKit](https://github.com/argmaxinc/WhisperKit) by [Argmax](https://www.argmaxinc.com) · [Apple Intelligence](https://www.apple.com/apple-intelligence/) · [Apple FM SDK](https://github.com/apple/python-apple-fm-sdk) · [Ollama](https://ollama.com) · [LM Studio](https://lmstudio.ai) · [SwiftUI](https://developer.apple.com/swiftui/)
+[qwen3-asr-mlx](https://github.com/gabrimatic/qwen3-asr-mlx) (MLX port of Qwen3-ASR) · [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) by [Qwen Team](https://qwen.ai) · [WhisperKit](https://github.com/argmaxinc/WhisperKit) by [Argmax](https://www.argmaxinc.com) · [Apple Intelligence](https://www.apple.com/apple-intelligence/) · [Apple FM SDK](https://github.com/apple/python-apple-fm-sdk) · [Ollama](https://ollama.com) · [LM Studio](https://lmstudio.ai) · [SwiftUI](https://developer.apple.com/swiftui/)
 
 <details>
 <summary><strong>Legal notices</strong></summary>

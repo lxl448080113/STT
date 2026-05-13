@@ -96,8 +96,8 @@ def _service_section() -> str:
 def _packages_section() -> str:
     lines = ["## Python packages", ""]
     packages = [
-        "sounddevice", "numpy", "pynput", "qwen3_asr_mlx", "kokoro_mlx",
-        "requests", "soundfile", "misaki", "apple_fm_sdk",
+        "sounddevice", "numpy", "pynput", "mlx_qwen3_asr",
+        "mlx_audio", "mlx_vlm", "requests", "soundfile",
     ]
     for pkg in packages:
         version = _pkg_version(pkg)
@@ -123,7 +123,7 @@ def _log_tail_section() -> str:
 # everything from the marker onward replaced with ``<redacted>``.
 _REDACT_MARKERS = (
     "Raw:", "Copied:", "Pasted:", "Retry:",
-    "Segment:", "Fixed:", "TTS: speaking",
+    "Segment:", "Fixed:",
 )
 
 

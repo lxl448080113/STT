@@ -14,6 +14,7 @@ from typing import Optional
 from whisper_voice.config import _find_in_section, _replace_in_section
 
 from .constants import (
+    APP_EXECUTABLE,
     C_BOLD,
     C_DIM,
     C_GREEN,
@@ -30,6 +31,9 @@ from .constants import (
 
 def _is_running() -> tuple:
     """Return (is_running, pid_or_None)."""
+    pid = _find_pid()
+    if pid is not None:
+        return True, pid
     if not os.path.exists(LOCK_FILE):
         return False, None
     try:
@@ -44,28 +48,90 @@ def _is_running() -> tuple:
         return True, _find_pid()
 
 
-def _find_pid() -> Optional[int]:
-    """Return the service PID, or None. Matches only `wh _run` so sibling
-    CLI invocations (e.g. a concurrent `wh status`) are never mistaken
-    for the long-lived service."""
+def _find_pids() -> list[int]:
+    """Return all matching service PIDs.
+
+    Accept both the classic `wh _run` service and the packaged app executable.
+    """
     my_pid = os.getpid()
+    pids: list[int] = []
+    seen: set[int] = set()
+
+    def _record(pid: int) -> None:
+        if pid != my_pid and pid not in seen:
+            seen.add(pid)
+            pids.append(pid)
+
     try:
         result = subprocess.run(
-            ["pgrep", "-f", "wh _run"],
-            capture_output=True, text=True,
+            ["ps", "-ax", "-o", "pid=,command="],
+            capture_output=True,
+            text=True,
+            timeout=2,
         )
+        if result.returncode == 0:
+            for line in result.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    pid_text, command = line.split(None, 1)
+                    pid = int(pid_text)
+                except ValueError:
+                    continue
+                if "ps -ax -o pid=,command=" in command:
+                    continue
+                if (
+                    str(APP_EXECUTABLE) in command
+                    or "wh _run" in command
+                ):
+                    _record(pid)
     except Exception:
-        return None
-    if result.returncode != 0:
-        return None
-    for p in result.stdout.strip().split():
+        pass
+
+    for pattern in (str(APP_EXECUTABLE), "wh _run"):
         try:
-            pid = int(p)
-        except ValueError:
+            result = subprocess.run(
+                ["pgrep", "-f", pattern],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+        except Exception:
             continue
-        if pid != my_pid:
-            return pid
-    return None
+        if result.returncode != 0:
+            continue
+        for p in result.stdout.strip().split():
+            try:
+                _record(int(p))
+            except ValueError:
+                continue
+
+    if not pids:
+        try:
+            result = subprocess.run(
+                ["lsof", LOCK_FILE],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if result.returncode == 0:
+                for line in result.stdout.splitlines()[1:]:
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        try:
+                            _record(int(parts[1]))
+                        except ValueError:
+                            continue
+        except Exception:
+            pass
+    return pids
+
+
+def _find_pid() -> Optional[int]:
+    """Return one service PID for legacy callers, or None."""
+    pids = _find_pids()
+    return pids[0] if pids else None
 
 
 def _cleanup_lock():
@@ -85,33 +151,29 @@ def _read_config_backend() -> Optional[str]:
         return None
     try:
         content = config_file.read_text()
-        return _find_in_section(content, "grammar", "backend")
+        enabled = _find_in_section(content, "text_enhancement", "enabled")
+        return "local_gemma" if enabled != "false" else "off"
     except Exception:
         pass
     return None
 
 
 def _read_config_backend_status() -> Optional[str]:
-    """Read the grammar backend for status output, respecting the enabled flag."""
+    """Read the active text enhancement backend for status output."""
     config_file = _get_config_path()
     if not config_file.exists():
         return None
     try:
         content = config_file.read_text()
-        enabled = _find_in_section(content, "grammar", "enabled")
-        if enabled == "false":
-            return "disabled"
-        backend = _find_in_section(content, "grammar", "backend")
-        if backend == "none":
-            return "disabled"
-        return backend
+        enabled = _find_in_section(content, "text_enhancement", "enabled")
+        return "local_gemma" if enabled != "false" else "off"
     except Exception:
         pass
     return None
 
 
 def _write_config_backend(new_backend: str) -> bool:
-    """Write a new backend value to config.toml. Returns True on success."""
+    """Toggle the only supported text enhancement backend."""
     config_file = _get_config_path()
     if not config_file.exists():
         print(f"{C_RED}Config file not found: {config_file}{C_RESET}", file=sys.stderr)
@@ -121,18 +183,8 @@ def _write_config_backend(new_backend: str) -> bool:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             content = config_file.read_text()
-            new_content = _replace_in_section(content, "grammar", "backend", f'"{new_backend}"')
-            if new_content == content:
-                if "[grammar]" in new_content:
-                    new_content = new_content.replace(
-                        "[grammar]",
-                        f'[grammar]\nbackend = "{new_backend}"',
-                        1
-                    )
-                else:
-                    new_content += f'\n[grammar]\nbackend = "{new_backend}"\n'
-            enabled_val = "false" if new_backend == "none" else "true"
-            new_content = _replace_in_section(new_content, "grammar", "enabled", enabled_val)
+            enabled_val = "false" if new_backend in {"none", "off"} else "true"
+            new_content = _replace_in_section(content, "text_enhancement", "enabled", enabled_val)
             config_file.write_text(new_content)
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -144,7 +196,7 @@ def _write_config_backend(new_backend: str) -> bool:
 
 
 def _list_backends() -> dict:
-    """Return BACKEND_REGISTRY without importing heavy modules."""
+    """Return the single supported text enhancement backend."""
     try:
         from whisper_voice.backends import BACKEND_REGISTRY
         return BACKEND_REGISTRY
@@ -167,6 +219,12 @@ def _read_config_engine() -> Optional[str]:
 
 def _write_config_engine(engine_id: str) -> bool:
     """Write a new engine value to config.toml. Returns True on success."""
+    if engine_id != "qwen3_asr_zh":
+        print(
+            f"{C_RED}Lite build only supports qwen3_asr_zh{C_RESET}",
+            file=sys.stderr,
+        )
+        return False
     config_file = _get_config_path()
     if not config_file.exists():
         print(f"{C_RED}Config file not found: {config_file}{C_RESET}", file=sys.stderr)
@@ -227,7 +285,7 @@ def cmd_status():
         print(f"  {C_DIM}Stopped{C_RESET}")
 
     print(f"  {C_DIM}engine: {C_RESET} {engine}")
-    print(f"  {C_DIM}backend:{C_RESET} {backend}")
+    print(f"  {C_DIM}cleanup:{C_RESET} {backend}")
     print(f"  {C_DIM}config: {C_RESET} {config_path}")
 
     pending = _pending_work_summary()
@@ -325,7 +383,8 @@ def cmd_start():
     """Launch the service."""
     running, pid = _is_running()
     if running:
-        pid_str = str(pid) if pid else "unknown"
+        pids = _find_pids()
+        pid_str = ", ".join(str(target_pid) for target_pid in pids) if pids else (str(pid) if pid else "unknown")
         print(f"{C_YELLOW}Already running (pid {pid_str}){C_RESET}")
         return
 
@@ -365,13 +424,21 @@ def cmd_start():
             print(f"{C_GREEN}Started{C_RESET} (via LaunchAgent)")
     else:
         # No LaunchAgent installed - spawn directly
-        wh_path = str(Path(sys.argv[0]).resolve())
-        subprocess.Popen(
-            [wh_path, "_run"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        if APP_EXECUTABLE.exists():
+            subprocess.Popen(
+                [str(APP_EXECUTABLE)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        else:
+            wh_path = str(Path(sys.argv[0]).resolve())
+            subprocess.Popen(
+                [wh_path, "_run"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         print(f"{C_GREEN}Started{C_RESET}")
 
 
@@ -379,37 +446,71 @@ def cmd_stop():
     """Graceful kill with SIGTERM -> SIGKILL fallback."""
     running, pid = _is_running()
     if not running:
-        print(f"{C_DIM}Not running{C_RESET}")
-        return
+        pids = _find_pids()
+        if not pids:
+            print(f"{C_DIM}Not running{C_RESET}")
+            return
+        running = True
+        pid = pids[0]
 
     # If Homebrew, also tell brew services to stop (prevents auto-restart)
     if get_install_method() == INSTALL_BREW:
         subprocess.run(["brew", "services", "stop", "local-whisper"], capture_output=True)
 
-    if pid is None:
+    # Stop launchd first so it cannot immediately relaunch while we are
+    # draining duplicate service processes.
+    if LAUNCHAGENT_PLIST.exists():
+        subprocess.run(["launchctl", "unload", str(LAUNCHAGENT_PLIST)], capture_output=True)
+
+    pids = _find_pids()
+    if not pids and pid is not None:
+        pids = [pid]
+
+    if not pids:
         print(f"{C_YELLOW}Running but PID not found - check Activity Monitor{C_RESET}", file=sys.stderr)
         return
 
     try:
-        os.kill(pid, signal.SIGTERM)
-        print(f"{C_DIM}Stopping (pid {pid})...{C_RESET}")
+        for target_pid in pids:
+            try:
+                os.kill(target_pid, signal.SIGTERM)
+            except ProcessLookupError:
+                continue
+        pid_list = ", ".join(str(target_pid) for target_pid in pids)
+        print(f"{C_DIM}Stopping (pid(s) {pid_list})...{C_RESET}")
 
         # Wait up to 5s for graceful exit
         for _ in range(50):
             time.sleep(0.1)
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+            alive: list[int] = []
+            for target_pid in pids:
+                try:
+                    os.kill(target_pid, 0)
+                    alive.append(target_pid)
+                except ProcessLookupError:
+                    pass
+            if not alive:
                 _cleanup_lock()
                 print(f"{C_GREEN}Stopped{C_RESET}")
                 return
 
         # Force kill
-        try:
-            os.kill(pid, signal.SIGKILL)
+        alive = []
+        for target_pid in pids:
+            try:
+                os.kill(target_pid, 0)
+                alive.append(target_pid)
+            except ProcessLookupError:
+                pass
+        for target_pid in alive:
+            try:
+                os.kill(target_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if alive:
             _cleanup_lock()
             print(f"{C_YELLOW}Force-killed{C_RESET}")
-        except ProcessLookupError:
+        else:
             _cleanup_lock()
             print(f"{C_GREEN}Stopped{C_RESET}")
 
@@ -417,5 +518,5 @@ def cmd_stop():
         _cleanup_lock()
         print(f"{C_GREEN}Stopped{C_RESET}")
     except PermissionError:
-        print(f"{C_RED}Permission denied to kill pid {pid}{C_RESET}", file=sys.stderr)
+        print(f"{C_RED}Permission denied to kill service pid(s) {', '.join(str(p) for p in pids)}{C_RESET}", file=sys.stderr)
         sys.exit(1)

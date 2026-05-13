@@ -168,20 +168,12 @@ final class IPCClient: @unchecked Sendable {
         send(ActionMessage(action: action, id: id))
     }
 
-    func sendEngineSwitch(_ engine: String) {
-        send(EngineSwitchMessage(engine: engine))
-    }
-
-    func sendEngineRemoveCache(_ engine: String) {
-        send(EngineRemoveCacheMessage(engine: engine))
-    }
-
-    func sendBackendSwitch(_ backend: String) {
-        send(BackendSwitchMessage(backend: backend))
-    }
-
     func sendConfigUpdate<T: Encodable>(section: String, key: String, value: T) {
         send(ConfigUpdateMessage(section: section, key: key, value: AnyEncodable(value)))
+    }
+
+    func sendConfigUpdateBatch(_ changes: [ConfigBatchChange]) {
+        send(ConfigUpdateBatchMessage(changes: changes))
     }
 
     func sendReplacementAdd(spoken: String, replacement: String) {

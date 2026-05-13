@@ -20,12 +20,15 @@ LAUNCHAGENT_LABEL = "com.local-whisper"
 LAUNCHAGENT_PLIST = Path.home() / "Library" / "LaunchAgents" / "com.local-whisper.plist"
 LOG_FILE = Path.home() / ".whisper" / "service.log"
 MODEL_DIR = Path.home() / ".whisper" / "models"
+APP_BUNDLE = Path.home() / "Applications" / "Local Whisper.app"
+APP_EXECUTABLE = APP_BUNDLE / "Contents" / "MacOS" / "Local Whisper"
 
 CMD_SOCKET_PATH = str(Path.home() / ".whisper" / "cmd.sock")
 
 __all__ = [
     "C_RESET", "C_BOLD", "C_DIM", "C_RED", "C_GREEN", "C_YELLOW", "C_CYAN",
     "LOCK_FILE", "LAUNCHAGENT_LABEL", "LAUNCHAGENT_PLIST", "LOG_FILE",
+    "APP_BUNDLE", "APP_EXECUTABLE",
     "MODEL_DIR", "CMD_SOCKET_PATH",
     "INSTALL_SOURCE", "INSTALL_BREW", "INSTALL_PIP", "get_install_method",
 ]

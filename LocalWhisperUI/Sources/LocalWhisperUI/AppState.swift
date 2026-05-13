@@ -11,7 +11,7 @@ final class AppState {
     var durationSeconds: Double = 0.0
     var rmsLevel: Double = 0.0
     var lastText: String? = nil
-    var statusText: String = "Starting…"
+    var statusText: String = "启动中…"
     // Latched so the idle state_update (sent ~1.5s after done) can't wipe "Copied!"/"Pasted!".
     var doneStatusText: String = ""
     // Latched so errors (e.g. "Update failed: git pull error") stay visible
@@ -19,12 +19,9 @@ final class AppState {
     var latchedErrorText: String = ""
     var history: [HistoryEntry] = []
     var config: AppConfig = .defaultConfig
-    var engines: [EngineStatus] = []
     var connectionState: ConnectionState = .connecting
-    // Keyed by target id: "parakeet_v3", "qwen3_asr", "kokoro_tts". Progress
-    // rows listen on this so the bar sits under the section that triggered
-    // the download, not in the overlay.
-    var downloadStates: [String: DownloadProgress] = [:]
+    var lastConfigUpdateResult: ConfigUpdateResult? = nil
+    var configUpdateResultSerial: Int = 0
 
     // Called whenever phase changes. Set by OverlayWindowController.
     var onPhaseChange: ((AppPhase) -> Void)?
@@ -44,6 +41,10 @@ final class AppState {
         switch message {
         case .configSnapshot(let config):
             self.config = config
+
+        case .configUpdateResult(let ok, let message):
+            self.lastConfigUpdateResult = ConfigUpdateResult(ok: ok, message: message)
+            self.configUpdateResultSerial += 1
 
         case .stateUpdate(let phase, let duration, let rms, let text, let statusText):
             let oldPhase = self.phase
@@ -66,7 +67,7 @@ final class AppState {
             switch phase {
             case .error:
                 self.latchedErrorText = normalizedStatus
-            case .recording, .processing, .speaking:
+            case .recording, .processing:
                 // New activity replaces the stale error.
                 self.latchedErrorText = ""
             case .idle, .done:
@@ -81,27 +82,6 @@ final class AppState {
         case .historyUpdate(let entries):
             self.history = entries
 
-        case .enginesStatus(let engines):
-            // Stable order: active first, then registry order.
-            self.engines = engines.sorted { a, b in
-                if a.active != b.active { return a.active && !b.active }
-                return a.id < b.id
-            }
-
-        case .downloadProgress(let progress):
-            // Keep terminal states ("ready"/"error") around briefly so the UI
-            // can flash the outcome — the panel clears them after the card
-            // animates the change.
-            if progress.phase == "ready" {
-                downloadStates[progress.target] = progress
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    self?.downloadStates.removeValue(forKey: progress.target)
-                }
-            } else {
-                downloadStates[progress.target] = progress
-            }
-
         case .notification(let title, let body):
             let content = UNMutableNotificationContent()
             content.title = title.normalizingEllipsis
@@ -115,11 +95,10 @@ final class AppState {
     private func defaultStatusText(for phase: AppPhase) -> String {
         switch phase {
         case .idle: return ""
-        case .recording: return "Recording…"
-        case .processing: return "Transcribing…"
-        case .done: return "Done"
-        case .error: return "Error"
-        case .speaking: return "Speaking…"
+        case .recording: return "录音中…"
+        case .processing: return "识别中…"
+        case .done: return "已完成"
+        case .error: return "出错了"
         }
     }
 
@@ -134,18 +113,16 @@ final class AppState {
         switch phase {
         case .idle:
             if !latchedErrorText.isEmpty { return latchedErrorText }
-            return statusText.isEmpty ? "Ready" : statusText
+            return statusText.isEmpty ? "就绪" : statusText
         case .recording:
-            return "Recording…"
+            return "录音中…"
         case .processing:
-            return "Transcribing…"
+            return "识别中…"
         case .done:
-            return "Copied!"
+            return doneStatusText.isEmpty ? "已完成" : doneStatusText
         case .error:
             let text = latchedErrorText.isEmpty ? statusText : latchedErrorText
-            return text.isEmpty ? "Error" : text
-        case .speaking:
-            return "Speaking…"
+            return text.isEmpty ? "出错了" : text
         }
     }
 
@@ -156,7 +133,6 @@ final class AppState {
         case .processing: return "ellipsis"
         case .done: return "checkmark.circle.fill"
         case .error: return "exclamationmark.triangle.fill"
-        case .speaking: return "speaker.wave.2.fill"
         }
     }
 
@@ -167,6 +143,11 @@ final class AppState {
     var historyWithAudio: [HistoryEntry] {
         history.filter { $0.audioPath != nil }
     }
+}
+
+struct ConfigUpdateResult: Sendable, Equatable {
+    var ok: Bool
+    var message: String?
 }
 
 // MARK: - Ellipsis normalization
@@ -188,9 +169,9 @@ enum ConnectionState: Sendable {
 
     var label: String {
         switch self {
-        case .connecting:   return "Connecting…"
-        case .connected:    return "Connected"
-        case .disconnected: return "Not running"
+        case .connecting:   return "连接中…"
+        case .connected:    return "已连接"
+        case .disconnected: return "未运行"
         }
     }
 

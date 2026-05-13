@@ -1,0 +1,75 @@
+# Local Whisper Lite v1.0.1-stable snapshot config example
+# This is a working example captured from a local machine on 2026-05-12.
+# It is not guaranteed to be directly portable to another machine.
+# Model paths are intentionally kept as local example paths.
+
+# Local Whisper Lite Configuration
+
+[hotkey]
+key = "alt_r"
+double_tap_threshold = 0.4
+
+[transcription]
+engine = "qwen3_asr_zh"
+
+[qwen3_asr_zh]
+model_path = "~/.whisper/models/qwen3-asr-1.7b-4bit"
+language = "zh"
+timeout = 0
+idle_unload_minutes = 5
+
+[text_enhancement]
+enabled = true
+model_path = "~/.whisper/models/gemma-4-e2b-4bit"
+mode = "light_cleanup"
+idle_unload_minutes = 1
+auto_cleanup = true
+force_cleanup = false
+min_cleanup_recording_seconds = 10
+prompt = """
+你是一个中文口语微调助手。 
+任务： 对输入的中文口语文本做极轻度整理，只去掉明显多余的口头禅、语气词和重复卡顿，让句子更顺一点，但尽量保留原句的说法和节奏。
+要求： 
+1. 只删除明显多余且不影响意思的词，例如：嗯、呃、那个、就是、然后、其实等。 
+2. 只有当这些词明显重复、明显影响阅读时才删除；如果删掉会让语气变硬，就保留。 
+3. 尽量保持原句结构，不要重写句子，不要改写成另一种说法。 
+4. 不要把口语改成书面语，不要变正式。 
+5. 不要总结，不要扩写，不要补充新内容。 
+6. 不要主动优化措辞，不要替换成“更高级”或“更利落”的表达。 7
+. 如果原句已经自然，就原样保留。 
+8. 专有名词、产品名、英文词保持原样。 
+9. 只输出处理后的文本，不要附加说明。 
+额外规则： 
+- 只有在同一个短句里连续出现多个语气词时，才合并或删除。 
+- 对“吧、啊、呢、呀”这类语气词默认保留，除非明显重复。 
+- 对重复内容，只有完全重复时才删减；轻微重复默认保留。
+"""
+
+[audio]
+sample_rate = 16000
+min_duration = 0
+max_duration = 0
+min_rms = 0.005
+vad_enabled = true
+noise_reduction = true
+normalize_audio = true
+
+[ui]
+show_overlay = true
+overlay_opacity = 0.7
+sounds_enabled = false
+notifications_enabled = false
+auto_paste = true
+copy_to_clipboard = false
+
+[backup]
+directory = "~/.whisper"
+history_limit = 0
+
+[replacements]
+enabled = false
+
+[dictation]
+enabled = true
+
+[dictation.commands]

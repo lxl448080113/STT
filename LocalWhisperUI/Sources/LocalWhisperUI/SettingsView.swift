@@ -64,13 +64,7 @@ struct SettingsView: View {
         switch selection {
         case .recording:    RecordingPanel().environment(appState)
         case .transcription: TranscriptionPanel().environment(appState)
-        case .grammar:      GrammarPanel().environment(appState)
-        case .voice:        VoicePanel().environment(appState)
-        case .vocabulary:   VocabularyPanel().environment(appState)
         case .output:       OutputPanel().environment(appState)
-        case .shortcuts:    ShortcutsPanel().environment(appState)
-        case .activity:     ActivityPanel().environment(appState)
-        case .advanced:     AdvancedPanel().environment(appState)
         case .about:        AboutView().environment(appState)
         }
     }
@@ -105,44 +99,26 @@ struct SettingsView: View {
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case recording
     case transcription
-    case grammar
-    case voice
-    case vocabulary
     case output
-    case shortcuts
-    case activity
-    case advanced
     case about
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .recording:    return "Recording"
-        case .transcription: return "Transcription"
-        case .grammar:      return "Grammar"
-        case .voice:        return "Voice"
-        case .vocabulary:   return "Vocabulary"
-        case .output:       return "Output"
-        case .shortcuts:    return "Shortcuts"
-        case .activity:     return "Activity"
-        case .advanced:     return "Advanced"
-        case .about:        return "About"
+        case .recording:    return "录音"
+        case .transcription: return "模型与清理"
+        case .output:       return "输出"
+        case .about:        return "关于"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .recording:    return "Hotkey, mic, audio cleanup"
-        case .transcription: return "Choose and tune the speech engine"
-        case .grammar:      return "Optional cleanup pass"
-        case .voice:        return "Read aloud and dictation commands"
-        case .vocabulary:   return "Replacements that fix recurring words"
-        case .output:       return "Overlay, sounds, paste, history"
-        case .shortcuts:    return "Global text-transform keybindings"
-        case .activity:     return "Usage statistics"
-        case .advanced:     return "Storage and diagnostics"
-        case .about:        return "Version and credits"
+        case .recording:    return "热键、麦克风、音频预处理"
+        case .transcription: return "本地 Qwen 识别与 Gemma 清理"
+        case .output:       return "悬浮提示与插入行为"
+        case .about:        return "产品说明、构建基础与维护信息"
         }
     }
 
@@ -150,13 +126,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .recording:    return "mic.fill"
         case .transcription: return "waveform"
-        case .grammar:      return "text.badge.checkmark"
-        case .voice:        return "speaker.wave.2.fill"
-        case .vocabulary:   return "character.book.closed"
         case .output:       return "rectangle.on.rectangle"
-        case .shortcuts:    return "command"
-        case .activity:     return "chart.bar.fill"
-        case .advanced:     return "slider.horizontal.3"
         case .about:        return "info.circle.fill"
         }
     }
@@ -165,13 +135,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .recording:    return .recording
         case .transcription: return .transcription
-        case .grammar:      return .grammar
-        case .voice:        return .voice
-        case .vocabulary:   return .vocabulary
         case .output:       return .output
-        case .shortcuts:    return .shortcuts
-        case .activity:     return .activity
-        case .advanced:     return .advanced
         case .about:        return .about
         }
     }

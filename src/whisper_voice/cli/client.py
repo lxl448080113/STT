@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Soroush Yousefpour
-"""Command socket client for wh whisper / listen / transcribe."""
+"""Command socket client for wh listen / transcribe."""
 
 import signal
 import sys
@@ -87,41 +87,6 @@ def _cmd_send_recv(request: dict) -> dict:
             sock.close()
         except Exception:
             pass
-
-
-def cmd_whisper(args: list):
-    """Speak text aloud via TTS."""
-    voice = None
-    text_parts = []
-    i = 0
-    while i < len(args):
-        if args[i] == "--voice" and i + 1 < len(args):
-            voice = args[i + 1]
-            i += 2
-        else:
-            text_parts.append(args[i])
-            i += 1
-
-    text = " ".join(text_parts)
-
-    # Read from stdin if no text provided and stdin is piped
-    if not text and not sys.stdin.isatty():
-        text = sys.stdin.read().strip()
-
-    if not text:
-        print(f"{C_RED}No text provided.{C_RESET}", file=sys.stderr)
-        print(f"{C_DIM}Usage: wh whisper \"text\" [--voice NAME]{C_RESET}", file=sys.stderr)
-        sys.exit(1)
-
-    request = {"action": "whisper", "text": text}
-    if voice:
-        request["voice"] = voice
-
-    result = _cmd_send_recv(request)
-    if result.get("type") == "error":
-        print(f"{C_RED}{result.get('message', 'Unknown error')}{C_RESET}", file=sys.stderr)
-        sys.exit(1)
-
 
 def cmd_listen(args: list):
     """Record from microphone and output transcription."""

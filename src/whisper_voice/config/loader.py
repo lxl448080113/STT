@@ -8,185 +8,213 @@ import sys
 import threading
 import tomllib
 from typing import Optional
-from urllib.parse import urlparse
 
 from . import schema as _schema
 from .schema import (
-    AppleIntelligenceConfig,
     AudioConfig,
     BackupConfig,
     Config,
     DictationConfig,
-    GrammarConfig,
     HotkeyConfig,
-    KokoroTTSConfig,
-    LMStudioConfig,
-    OllamaConfig,
-    ParakeetConfig,
-    Qwen3ASRConfig,
+    Qwen3ASRZHConfig,
     ReplacementsConfig,
-    ShortcutsConfig,
+    TextEnhancementConfig,
     TranscriptionConfig,
-    TTSConfig,
     UIConfig,
-    WhisperConfig,
 )
 
 
 def _is_valid_url(url: str) -> bool:
-    """Check if a string is a valid HTTP/HTTPS URL."""
-    try:
-        result = urlparse(url)
-        return result.scheme in ("http", "https") and bool(result.netloc)
-    except (ValueError, AttributeError):
-        return False
+    """Legacy helper retained for import compatibility."""
+    return isinstance(url, str) and url.startswith(("http://", "https://"))
 
 
 def _validate_config(config: Config):
     """Validate and sanitize configuration values."""
-    # URL validation
-    if not _is_valid_url(config.whisper.url):
-        print(f"Config warning: Invalid whisper URL '{config.whisper.url}', using default", file=sys.stderr)
-        config.whisper.url = "http://localhost:50060/v1/audio/transcriptions"
-
-    if not _is_valid_url(config.whisper.check_url):
-        print(f"Config warning: Invalid whisper check_url '{config.whisper.check_url}', using default", file=sys.stderr)
-        config.whisper.check_url = "http://localhost:50060/"
-
-    # Ollama URL validation
-    if not _is_valid_url(config.ollama.url):
-        print(f"Config warning: Invalid ollama URL '{config.ollama.url}', using default", file=sys.stderr)
-        config.ollama.url = "http://localhost:11434/api/generate"
-
-    if not _is_valid_url(config.ollama.check_url):
-        print(f"Config warning: Invalid ollama check_url '{config.ollama.check_url}', using default", file=sys.stderr)
-        config.ollama.check_url = "http://localhost:11434/"
-
-    # LM Studio URL validation
-    if not _is_valid_url(config.lm_studio.url):
-        print(f"Config warning: Invalid lm_studio URL '{config.lm_studio.url}', using default", file=sys.stderr)
-        config.lm_studio.url = "http://localhost:1234/v1/chat/completions"
-
-    if not _is_valid_url(config.lm_studio.check_url):
-        print(f"Config warning: Invalid lm_studio check_url '{config.lm_studio.check_url}', using default", file=sys.stderr)
-        config.lm_studio.check_url = "http://localhost:1234/"
-
-    # Transcription engine validation — derive from the live registry so adding an
-    # engine in engines/__init__.py alone enables it without touching the validator.
-    from ..engines import ENGINE_REGISTRY
-    valid_engines = tuple(ENGINE_REGISTRY.keys())
-    if valid_engines and config.transcription.engine not in valid_engines:
-        default_engine = "parakeet_v3" if "parakeet_v3" in valid_engines else valid_engines[0]
+    if config.transcription.engine != "qwen3_asr_zh":
         print(
-            f"Config warning: Invalid transcription engine '{config.transcription.engine}', using '{default_engine}'",
+            "Config note: only qwen3_asr_zh is supported; resetting transcription.engine",
             file=sys.stderr,
         )
-        config.transcription.engine = default_engine
+        config.transcription.engine = "qwen3_asr_zh"
 
-    # Grammar backend validation — same pattern against BACKEND_REGISTRY.
-    from ..backends import BACKEND_REGISTRY
-    valid_backends = tuple(BACKEND_REGISTRY.keys())
-    if config.grammar.backend == "none":
-        config.grammar.enabled = False
-    elif config.grammar.enabled and valid_backends and config.grammar.backend not in valid_backends:
-        default_backend = "apple_intelligence" if "apple_intelligence" in valid_backends else valid_backends[0]
+    if config.qwen3_asr_zh.idle_unload_minutes < 0:
+        config.qwen3_asr_zh.idle_unload_minutes = 0
+
+    if config.text_enhancement.idle_unload_minutes < 0:
+        config.text_enhancement.idle_unload_minutes = 0
+    if config.text_enhancement.min_cleanup_recording_seconds < 0:
+        config.text_enhancement.min_cleanup_recording_seconds = 0.0
+
+    if config.text_enhancement.mode != "light_cleanup":
         print(
-            f"Config warning: Invalid grammar backend '{config.grammar.backend}', using '{default_backend}'",
+            f"Config warning: invalid text_enhancement.mode '{config.text_enhancement.mode}', using 'light_cleanup'",
             file=sys.stderr,
         )
-        config.grammar.backend = default_backend
+        config.text_enhancement.mode = "light_cleanup"
 
-    # Parakeet validation
-    if config.parakeet.decoding not in ("greedy", "beam"):
-        print(
-            f"Config warning: Invalid parakeet_v3 decoding '{config.parakeet.decoding}', using 'greedy'",
-            file=sys.stderr,
-        )
-        config.parakeet.decoding = "greedy"
-    if config.parakeet.chunk_duration < 0:
-        config.parakeet.chunk_duration = 0.0
-    if config.parakeet.overlap_duration < 0:
-        config.parakeet.overlap_duration = 0.0
-    if config.parakeet.beam_size < 1:
-        config.parakeet.beam_size = 5
-
-    # Hotkey validation
     valid_keys = {
         "alt_r", "alt_l", "ctrl_r", "ctrl_l", "cmd_r", "cmd_l",
         "shift_r", "shift_l", "caps_lock",
-        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
     }
     if config.hotkey.key not in valid_keys:
         print(f"Config warning: Invalid hotkey '{config.hotkey.key}', using 'alt_r'", file=sys.stderr)
         config.hotkey.key = "alt_r"
 
     if config.hotkey.double_tap_threshold <= 0:
-        print("Config warning: double_tap_threshold must be positive, using 0.4", file=sys.stderr)
         config.hotkey.double_tap_threshold = 0.4
 
-    # Audio validation
     if config.audio.sample_rate <= 0:
-        print("Config warning: sample_rate must be positive, using 16000", file=sys.stderr)
         config.audio.sample_rate = 16000
-
-    # Warn if sample rate is not Whisper-compatible (16000 Hz is standard)
-    if config.audio.sample_rate != 16000:
-        print(f"Config warning: sample_rate {config.audio.sample_rate} may not be compatible with Whisper (16000 recommended)", file=sys.stderr)
-
     if config.audio.min_duration < 0:
         config.audio.min_duration = 0
-
-    # Ensure max_duration is non-negative and integer
     if isinstance(config.audio.max_duration, float):
         config.audio.max_duration = int(config.audio.max_duration)
     if config.audio.max_duration < 0:
-        print("Config warning: max_duration cannot be negative, using 0 (unlimited)", file=sys.stderr)
         config.audio.max_duration = 0
-
     if not 0.0 <= config.audio.min_rms <= 1.0:
-        print("Config warning: min_rms must be between 0.0 and 1.0, using 0.005", file=sys.stderr)
         config.audio.min_rms = 0.005
+    if not 0.0 <= config.ui.overlay_opacity <= 1.0:
+        config.ui.overlay_opacity = 0.92
 
-    # pre_buffer: clamp to 0.0-1.0
-    if config.audio.pre_buffer < 0.0:
-        config.audio.pre_buffer = 0.0
-    elif config.audio.pre_buffer > 1.0:
-        config.audio.pre_buffer = 1.0
-
-    # Whisper decoding parameters
-    if not 0.0 <= config.whisper.temperature <= 1.0:
-        print("Config warning: whisper temperature must be between 0.0 and 1.0, using 0.0", file=sys.stderr)
-        config.whisper.temperature = 0.0
-
-    if config.whisper.compression_ratio_threshold <= 0:
-        print("Config warning: compression_ratio_threshold must be positive, using 2.4", file=sys.stderr)
-        config.whisper.compression_ratio_threshold = 2.4
-
-    if not 0.0 <= config.whisper.no_speech_threshold <= 1.0:
-        print("Config warning: no_speech_threshold must be between 0.0 and 1.0, using 0.6", file=sys.stderr)
-        config.whisper.no_speech_threshold = 0.6
-
-    if config.whisper.temperature_fallback_count < 0:
-        print("Config warning: temperature_fallback_count cannot be negative, using 5", file=sys.stderr)
-        config.whisper.temperature_fallback_count = 5
-
-    _valid_prompt_presets = ("none", "technical", "dictation", "custom")
-    if config.whisper.prompt_preset not in _valid_prompt_presets:
-        print(f"Config warning: invalid prompt_preset '{config.whisper.prompt_preset}', using 'none'", file=sys.stderr)
-        config.whisper.prompt_preset = "none"
-
-    # Backup validation
-    if not isinstance(config.backup.history_limit, int) or config.backup.history_limit < 1:
-        print("Config warning: history_limit must be a positive integer, using 100", file=sys.stderr)
-        config.backup.history_limit = 100
+    if not isinstance(config.backup.history_limit, int) or config.backup.history_limit < 0:
+        config.backup.history_limit = 0
     elif config.backup.history_limit > 1000:
-        print("Config warning: history_limit clamped to 1000", file=sys.stderr)
         config.backup.history_limit = 1000
 
-    # UI validation
-    if not 0.0 <= config.ui.overlay_opacity <= 1.0:
-        print("Config warning: overlay_opacity must be between 0.0 and 1.0, using 0.92", file=sys.stderr)
-        config.ui.overlay_opacity = 0.92
+
+def _load_hotkey(config: Config, data: dict) -> None:
+    if "hotkey" not in data:
+        return
+    section = data["hotkey"]
+    config.hotkey = HotkeyConfig(
+        key=section.get("key", config.hotkey.key),
+        double_tap_threshold=section.get("double_tap_threshold", config.hotkey.double_tap_threshold),
+    )
+
+
+def _load_transcription(config: Config, data: dict) -> None:
+    if "transcription" in data:
+        config.transcription = TranscriptionConfig(
+            engine=data["transcription"].get("engine", config.transcription.engine),
+        )
+
+    if "qwen3_asr_zh" not in data:
+        return
+    section = data["qwen3_asr_zh"]
+    config.qwen3_asr_zh = Qwen3ASRZHConfig(
+        model_path=section.get("model_path", config.qwen3_asr_zh.model_path),
+        language=section.get("language", config.qwen3_asr_zh.language),
+        timeout=section.get("timeout", config.qwen3_asr_zh.timeout),
+        idle_unload_minutes=section.get(
+            "idle_unload_minutes",
+            config.qwen3_asr_zh.idle_unload_minutes,
+        ),
+    )
+
+
+def _load_text_enhancement(config: Config, data: dict) -> None:
+    section = data.get("text_enhancement")
+    if not isinstance(section, dict):
+        return
+
+    legacy_idle_seconds = section.get("idle_unload_seconds")
+    idle_minutes = section.get(
+        "idle_unload_minutes",
+        config.text_enhancement.idle_unload_minutes,
+    )
+    if "idle_unload_minutes" not in section and legacy_idle_seconds is not None:
+        try:
+            idle_minutes = max(1, int((int(legacy_idle_seconds) + 59) // 60))
+        except (TypeError, ValueError):
+            idle_minutes = config.text_enhancement.idle_unload_minutes
+
+    legacy_always_cleanup = section.get("always_cleanup")
+    force_cleanup = section.get("force_cleanup", config.text_enhancement.force_cleanup)
+    if "force_cleanup" not in section and legacy_always_cleanup is not None:
+        force_cleanup = bool(legacy_always_cleanup)
+
+    config.text_enhancement = TextEnhancementConfig(
+        enabled=section.get("enabled", config.text_enhancement.enabled),
+        model_path=section.get("model_path", config.text_enhancement.model_path),
+        mode=section.get("mode", config.text_enhancement.mode),
+        idle_unload_minutes=idle_minutes,
+        auto_cleanup=section.get("auto_cleanup", config.text_enhancement.auto_cleanup),
+        force_cleanup=force_cleanup,
+        min_cleanup_recording_seconds=section.get(
+            "min_cleanup_recording_seconds",
+            config.text_enhancement.min_cleanup_recording_seconds,
+        ),
+        prompt=section.get("prompt", config.text_enhancement.prompt),
+    )
+
+
+def _load_audio(config: Config, data: dict) -> None:
+    if "audio" not in data:
+        return
+    section = data["audio"]
+    config.audio = AudioConfig(
+        sample_rate=section.get("sample_rate", config.audio.sample_rate),
+        min_duration=section.get("min_duration", config.audio.min_duration),
+        max_duration=section.get("max_duration", config.audio.max_duration),
+        min_rms=section.get("min_rms", config.audio.min_rms),
+        vad_enabled=section.get("vad_enabled", config.audio.vad_enabled),
+        noise_reduction=section.get("noise_reduction", config.audio.noise_reduction),
+        normalize_audio=section.get("normalize_audio", config.audio.normalize_audio),
+    )
+
+
+def _load_ui(config: Config, data: dict) -> None:
+    output_data = data.get("output") or data.get("ui")
+    if not isinstance(output_data, dict):
+        return
+    config.ui = UIConfig(
+        show_overlay=output_data.get("show_overlay", config.ui.show_overlay),
+        overlay_opacity=output_data.get("overlay_opacity", config.ui.overlay_opacity),
+        sounds_enabled=output_data.get("sounds_enabled", config.ui.sounds_enabled),
+        notifications_enabled=output_data.get("notifications_enabled", config.ui.notifications_enabled),
+        auto_paste=output_data.get("auto_paste", config.ui.auto_paste),
+        copy_to_clipboard=output_data.get("copy_to_clipboard", config.ui.copy_to_clipboard),
+    )
+
+
+def _load_backup(config: Config, data: dict) -> None:
+    if "backup" not in data:
+        return
+    section = data["backup"]
+    config.backup = BackupConfig(
+        directory=section.get("directory", config.backup.directory),
+        history_limit=section.get("history_limit", config.backup.history_limit),
+    )
+
+
+def _load_replacements(config: Config, data: dict) -> None:
+    if "replacements" not in data:
+        return
+    section = data["replacements"]
+    rules = section.get("rules", {})
+    if not isinstance(rules, dict):
+        rules = {}
+    rules = {str(k): str(v) for k, v in rules.items()}
+    config.replacements = ReplacementsConfig(
+        enabled=section.get("enabled", config.replacements.enabled),
+        rules=rules,
+    )
+
+
+def _load_dictation(config: Config, data: dict) -> None:
+    if "dictation" not in data:
+        return
+    section = data["dictation"]
+    commands = section.get("commands", {})
+    if not isinstance(commands, dict):
+        commands = {}
+    commands = {str(k): str(v) for k, v in commands.items()}
+    config.dictation = DictationConfig(
+        enabled=section.get("enabled", config.dictation.enabled),
+        commands=commands,
+    )
 
 
 def load_config() -> Config:
@@ -198,213 +226,35 @@ def load_config() -> Config:
         pass
 
     if not _schema.CONFIG_FILE.exists():
-        _schema.CONFIG_FILE.write_text(_schema.DEFAULT_CONFIG, encoding='utf-8')
+        _schema.CONFIG_FILE.write_text(_schema.DEFAULT_CONFIG, encoding="utf-8")
 
-    # Fix up legacy 0o644 configs written before we tightened perms.
     try:
         if (_schema.CONFIG_FILE.stat().st_mode & 0o777) != 0o600:
             _schema.CONFIG_FILE.chmod(0o600)
     except OSError:
         pass
 
-    # Load and parse config
     data = {}
     try:
-        with open(_schema.CONFIG_FILE, 'rb') as f:
+        with open(_schema.CONFIG_FILE, "rb") as f:
             data = tomllib.load(f)
     except Exception as e:
         print(f"Config parse error: {e}", file=sys.stderr)
 
-    # Build config object with defaults
     config = Config()
+    _load_hotkey(config, data)
+    _load_transcription(config, data)
+    _load_text_enhancement(config, data)
+    _load_audio(config, data)
+    _load_ui(config, data)
+    _load_backup(config, data)
+    _load_replacements(config, data)
+    _load_dictation(config, data)
 
-    # Hotkey settings
-    if 'hotkey' in data:
-        config.hotkey = HotkeyConfig(
-            key=data['hotkey'].get('key', config.hotkey.key),
-            double_tap_threshold=data['hotkey'].get('double_tap_threshold', config.hotkey.double_tap_threshold),
-        )
-
-    # Transcription settings
-    if 'transcription' in data:
-        config.transcription = TranscriptionConfig(
-            engine=data['transcription'].get('engine', config.transcription.engine),
-        )
-
-    # Parakeet settings
-    if 'parakeet_v3' in data:
-        config.parakeet = ParakeetConfig(
-            model=data['parakeet_v3'].get('model', config.parakeet.model),
-            timeout=data['parakeet_v3'].get('timeout', config.parakeet.timeout),
-            chunk_duration=data['parakeet_v3'].get('chunk_duration', config.parakeet.chunk_duration),
-            overlap_duration=data['parakeet_v3'].get('overlap_duration', config.parakeet.overlap_duration),
-            decoding=data['parakeet_v3'].get('decoding', config.parakeet.decoding),
-            beam_size=data['parakeet_v3'].get('beam_size', config.parakeet.beam_size),
-            length_penalty=data['parakeet_v3'].get('length_penalty', config.parakeet.length_penalty),
-            patience=data['parakeet_v3'].get('patience', config.parakeet.patience),
-            duration_reward=data['parakeet_v3'].get('duration_reward', config.parakeet.duration_reward),
-            local_attention=data['parakeet_v3'].get('local_attention', config.parakeet.local_attention),
-            local_attention_context_size=data['parakeet_v3'].get(
-                'local_attention_context_size', config.parakeet.local_attention_context_size
-            ),
-        )
-
-    # Qwen3 ASR settings
-    if 'qwen3_asr' in data:
-        config.qwen3_asr = Qwen3ASRConfig(
-            model=data['qwen3_asr'].get('model', config.qwen3_asr.model),
-            timeout=data['qwen3_asr'].get('timeout', config.qwen3_asr.timeout),
-            temperature=data['qwen3_asr'].get('temperature', config.qwen3_asr.temperature),
-            top_p=data['qwen3_asr'].get('top_p', config.qwen3_asr.top_p),
-            top_k=data['qwen3_asr'].get('top_k', config.qwen3_asr.top_k),
-            repetition_context_size=data['qwen3_asr'].get('repetition_context_size', config.qwen3_asr.repetition_context_size),
-            repetition_penalty=data['qwen3_asr'].get('repetition_penalty', config.qwen3_asr.repetition_penalty),
-            chunk_duration=data['qwen3_asr'].get('chunk_duration', config.qwen3_asr.chunk_duration),
-            max_tokens=data['qwen3_asr'].get('max_tokens', config.qwen3_asr.max_tokens),
-        )
-
-    # Whisper settings
-    if 'whisper' in data:
-        config.whisper = WhisperConfig(
-            url=data['whisper'].get('url', config.whisper.url),
-            check_url=data['whisper'].get('check_url', config.whisper.check_url),
-            model=data['whisper'].get('model', config.whisper.model),
-            language=data['whisper'].get('language', config.whisper.language),
-            timeout=data['whisper'].get('timeout', config.whisper.timeout),
-            prompt=data['whisper'].get('prompt', config.whisper.prompt),
-            temperature=data['whisper'].get('temperature', config.whisper.temperature),
-            compression_ratio_threshold=data['whisper'].get('compression_ratio_threshold', config.whisper.compression_ratio_threshold),
-            no_speech_threshold=data['whisper'].get('no_speech_threshold', config.whisper.no_speech_threshold),
-            logprob_threshold=data['whisper'].get('logprob_threshold', config.whisper.logprob_threshold),
-            temperature_fallback_count=data['whisper'].get('temperature_fallback_count', config.whisper.temperature_fallback_count),
-            prompt_preset=data['whisper'].get('prompt_preset', config.whisper.prompt_preset),
-        )
-
-    # Grammar settings
-    if 'grammar' in data:
-        config.grammar = GrammarConfig(
-            backend=data['grammar'].get('backend', config.grammar.backend),
-            enabled=data['grammar'].get('enabled', config.grammar.enabled),
-        )
-
-    # Ollama settings
-    if 'ollama' in data:
-        config.ollama = OllamaConfig(
-            url=data['ollama'].get('url', config.ollama.url),
-            check_url=data['ollama'].get('check_url', config.ollama.check_url),
-            model=data['ollama'].get('model', config.ollama.model),
-            max_chars=data['ollama'].get('max_chars', config.ollama.max_chars),
-            max_predict=data['ollama'].get('max_predict', config.ollama.max_predict),
-            num_ctx=data['ollama'].get('num_ctx', config.ollama.num_ctx),
-            keep_alive=data['ollama'].get('keep_alive', config.ollama.keep_alive),
-            timeout=data['ollama'].get('timeout', config.ollama.timeout),
-            unload_on_exit=data['ollama'].get('unload_on_exit', config.ollama.unload_on_exit),
-        )
-
-    # Apple Intelligence settings
-    if 'apple_intelligence' in data:
-        config.apple_intelligence = AppleIntelligenceConfig(
-            max_chars=data['apple_intelligence'].get('max_chars', config.apple_intelligence.max_chars),
-            timeout=data['apple_intelligence'].get('timeout', config.apple_intelligence.timeout),
-        )
-
-    # LM Studio settings
-    if 'lm_studio' in data:
-        config.lm_studio = LMStudioConfig(
-            url=data['lm_studio'].get('url', config.lm_studio.url),
-            check_url=data['lm_studio'].get('check_url', config.lm_studio.check_url),
-            model=data['lm_studio'].get('model', config.lm_studio.model),
-            max_chars=data['lm_studio'].get('max_chars', config.lm_studio.max_chars),
-            max_tokens=data['lm_studio'].get('max_tokens', config.lm_studio.max_tokens),
-            timeout=data['lm_studio'].get('timeout', config.lm_studio.timeout),
-        )
-
-    # Audio settings
-    if 'audio' in data:
-        config.audio = AudioConfig(
-            sample_rate=data['audio'].get('sample_rate', config.audio.sample_rate),
-            min_duration=data['audio'].get('min_duration', config.audio.min_duration),
-            max_duration=data['audio'].get('max_duration', config.audio.max_duration),
-            min_rms=data['audio'].get('min_rms', config.audio.min_rms),
-            vad_enabled=data['audio'].get('vad_enabled', config.audio.vad_enabled),
-            noise_reduction=data['audio'].get('noise_reduction', config.audio.noise_reduction),
-            normalize_audio=data['audio'].get('normalize_audio', config.audio.normalize_audio),
-            pre_buffer=data['audio'].get('pre_buffer', config.audio.pre_buffer),
-        )
-
-    # UI settings
-    if 'ui' in data:
-        config.ui = UIConfig(
-            show_overlay=data['ui'].get('show_overlay', config.ui.show_overlay),
-            overlay_opacity=data['ui'].get('overlay_opacity', config.ui.overlay_opacity),
-            sounds_enabled=data['ui'].get('sounds_enabled', config.ui.sounds_enabled),
-            notifications_enabled=data['ui'].get('notifications_enabled', config.ui.notifications_enabled),
-            auto_paste=data['ui'].get('auto_paste', config.ui.auto_paste),
-        )
-
-    # Backup settings
-    if 'backup' in data:
-        config.backup = BackupConfig(
-            directory=data['backup'].get('directory', config.backup.directory),
-            history_limit=data['backup'].get('history_limit', config.backup.history_limit),
-        )
-
-    # Shortcuts settings
-    if 'shortcuts' in data:
-        config.shortcuts = ShortcutsConfig(
-            enabled=data['shortcuts'].get('enabled', config.shortcuts.enabled),
-            proofread=data['shortcuts'].get('proofread', config.shortcuts.proofread),
-            rewrite=data['shortcuts'].get('rewrite', config.shortcuts.rewrite),
-            prompt_engineer=data['shortcuts'].get('prompt_engineer', config.shortcuts.prompt_engineer),
-        )
-
-    # TTS settings
-    if 'tts' in data:
-        config.tts = TTSConfig(
-            enabled=data['tts'].get('enabled', config.tts.enabled),
-            provider=data['tts'].get('provider', config.tts.provider),
-            speak_shortcut=data['tts'].get('speak_shortcut', config.tts.speak_shortcut),
-        )
-
-    # Kokoro TTS settings
-    if 'kokoro_tts' in data:
-        config.kokoro_tts = KokoroTTSConfig(
-            model=data['kokoro_tts'].get('model', config.kokoro_tts.model),
-            voice=data['kokoro_tts'].get('voice', config.kokoro_tts.voice),
-        )
-
-    # Replacements settings
-    if 'replacements' in data:
-        rules = data['replacements'].get('rules', {})
-        # Ensure rules is a flat dict of str -> str
-        if isinstance(rules, dict):
-            rules = {str(k): str(v) for k, v in rules.items()}
-        else:
-            rules = {}
-        config.replacements = ReplacementsConfig(
-            enabled=data['replacements'].get('enabled', config.replacements.enabled),
-            rules=rules,
-        )
-
-    # Dictation commands
-    if 'dictation' in data:
-        commands = data['dictation'].get('commands', {})
-        if isinstance(commands, dict):
-            commands = {str(k): str(v) for k, v in commands.items()}
-        else:
-            commands = {}
-        config.dictation = DictationConfig(
-            enabled=data['dictation'].get('enabled', config.dictation.enabled),
-            commands=commands,
-        )
-
-    # Validate and sanitize config values
     _validate_config(config)
-
     return config
 
 
-# Global config instance with thread-safe initialization
 _config: Optional[Config] = None
 _config_lock = threading.Lock()
 
@@ -414,7 +264,14 @@ def get_config() -> Config:
     global _config
     if _config is None:
         with _config_lock:
-            # Double-check locking pattern for thread safety
             if _config is None:
                 _config = load_config()
     return _config
+
+
+def reload_config() -> Config:
+    """Reload configuration from disk and replace the global cache."""
+    global _config
+    with _config_lock:
+        _config = load_config()
+        return _config

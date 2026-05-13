@@ -30,7 +30,26 @@ fail() {
     exit 1
 }
 
+resolve_service_command() {
+    BUNDLED_APP_EXEC="$HOME/Applications/Local Whisper.app/Contents/MacOS/Local Whisper"
+    if [[ -x "$BUNDLED_APP_EXEC" ]]; then
+        SERVICE_COMMAND_1="$BUNDLED_APP_EXEC"
+        SERVICE_COMMAND_2=""
+    else
+        SERVICE_COMMAND_1="$VENV_DIR/bin/wh"
+        SERVICE_COMMAND_2="_run"
+    fi
+}
+
 write_plist() {
+    resolve_service_command
+
+    local program_args="        <string>$SERVICE_COMMAND_1</string>"
+    if [[ -n "${SERVICE_COMMAND_2:-}" ]]; then
+        program_args="$program_args
+        <string>$SERVICE_COMMAND_2</string>"
+    fi
+
     # KeepAlive={SuccessfulExit=false} restarts on crash but honors `wh stop`.
     cat > "$PLIST_PATH" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -41,8 +60,7 @@ write_plist() {
     <string>com.local-whisper</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$VENV_DIR/bin/wh</string>
-        <string>_run</string>
+$program_args
     </array>
     <key>EnvironmentVariables</key>
     <dict>
@@ -75,6 +93,117 @@ write_plist() {
 PLIST_EOF
 }
 
+install_launcher_app_fallback() {
+    local launcher_dest="$HOME/Applications/Local Whisper.app"
+    local launcher_macos="$launcher_dest/Contents/MacOS"
+    local launcher_res="$launcher_dest/Contents/Resources"
+    local launcher_exec="$launcher_macos/LocalWhisperLauncher"
+
+    mkdir -p "$HOME/Applications" "$HOME/.whisper/bin" "$launcher_macos" "$launcher_res"
+    ln -sf "$WH_BIN" "$HOME/.whisper/bin/wh"
+
+    cat > "$launcher_exec" <<'LAUNCHER_EOF'
+#!/bin/zsh
+set -u
+
+LABEL="com.local-whisper"
+PLIST="$HOME/Library/LaunchAgents/com.local-whisper.plist"
+WH_BIN="$HOME/.whisper/bin/wh"
+IPC_SOCK="$HOME/.whisper/ipc.sock"
+
+service_running() {
+    ps -ax -o command= | grep -F "$HOME/Applications/Local Whisper.app/Contents/MacOS/Local Whisper" >/dev/null 2>&1 || \
+    pgrep -f "wh _run" >/dev/null 2>&1
+}
+
+ui_running() {
+    pgrep -x "LocalWhisperUI" >/dev/null 2>&1
+}
+
+if ! service_running; then
+    rm -f "$HOME/.whisper/service.lock" "$HOME/.whisper/ipc.sock" "$HOME/.whisper/cmd.sock" 2>/dev/null || true
+fi
+
+if ! service_running; then
+    if [[ -f "$PLIST" ]]; then
+        UID_NUM=$(id -u)
+        launchctl bootstrap "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || \
+            launchctl load "$PLIST" >/dev/null 2>&1 || true
+        launchctl kickstart "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || \
+            launchctl start "$LABEL" >/dev/null 2>&1 || true
+    fi
+fi
+
+for _ in {1..20}; do
+    if service_running && [[ -S "$IPC_SOCK" ]]; then
+        break
+    fi
+    sleep 0.25
+done
+
+if ! service_running && [[ -x "$WH_BIN" ]]; then
+    "$WH_BIN" start >/dev/null 2>&1 || true
+fi
+
+for _ in {1..20}; do
+    if service_running && [[ -S "$IPC_SOCK" ]]; then
+        break
+    fi
+    sleep 0.25
+done
+
+exit 0
+LAUNCHER_EOF
+    chmod 755 "$launcher_exec"
+
+    cat > "$launcher_dest/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>LocalWhisperLauncher</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.local-whisper.launcher</string>
+    <key>CFBundleName</key>
+    <string>Local Whisper</string>
+    <key>CFBundleDisplayName</key>
+    <string>Local Whisper</string>
+    <key>CFBundleVersion</key>
+    <string>1.6.1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.6.1</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+</dict>
+</plist>
+PLIST
+
+    cp "$SCRIPT_DIR/src/whisper_voice/assets/LocalWhisper.icns" "$launcher_res/AppIcon.icns"
+    log_ok "Launcher app installed at ~/Applications/Local Whisper.app"
+}
+
+install_clickable_app() {
+    local launcher_dest="$HOME/Applications/Local Whisper.app"
+    mkdir -p "$HOME/Applications" "$HOME/.whisper/bin"
+    ln -sf "$WH_BIN" "$HOME/.whisper/bin/wh"
+
+    if "$SCRIPT_DIR/scripts/build_app.sh" >/dev/null 2>&1; then
+        rm -rf "$launcher_dest"
+        cp -R "$SCRIPT_DIR/dist/Local Whisper.app" "$launcher_dest"
+        log_ok "Clickable app installed at ~/Applications/Local Whisper.app"
+    else
+        log_warn "Native app build failed; falling back to launcher shell app"
+        install_launcher_app_fallback
+    fi
+}
+
 check_ax() {
     "$VENV_DIR/bin/python3" -c "
 from whisper_voice.utils import check_accessibility_trusted
@@ -97,7 +226,7 @@ print('yes' if ok else 'no')
 echo ""
 echo -e "${BOLD}╭────────────────────────────────────────╮${NC}"
 echo -e "${BOLD}│${NC}  ${CYAN}Local Whisper${NC} · Setup                 ${BOLD}│${NC}"
-echo -e "${BOLD}│${NC}  ${DIM}Transcription · Grammar · TTS${NC}         ${BOLD}│${NC}"
+echo -e "${BOLD}│${NC}  ${DIM}Transcription · Grammar${NC}               ${BOLD}│${NC}"
 echo -e "${BOLD}╰────────────────────────────────────────╯${NC}"
 
 # ============================================================================
@@ -143,7 +272,7 @@ log_ok "Homebrew ready"
 
 log_step "Checking Python..."
 
-# Find a compatible Python (3.11 or 3.12). Misaki (Kokoro TTS dep) requires <3.13.
+# Find a compatible Python (3.11 or 3.12).
 PYTHON_BIN=""
 for candidate in python3.12 python3.11 python3; do
     if command -v "$candidate" &> /dev/null; then
@@ -191,15 +320,8 @@ fi
 source "$VENV_DIR/bin/activate" || fail "Failed to activate virtual environment"
 
 pip install --upgrade pip -q || fail "Failed to upgrade pip"
-# Apple Intelligence Foundation Models SDK supports macOS 15+.
-# Earlier systems skip the optional extra and fall back to Ollama or LM Studio.
-if [[ "$MACOS_MAJOR" -ge 15 ]]; then
-    pip install -e "$SCRIPT_DIR[apple-intelligence]" -q || fail "Failed to install package"
-    log_ok "Package installed (with Apple Intelligence)"
-else
-    pip install -e "$SCRIPT_DIR" -q || fail "Failed to install package"
-    log_ok "Package installed"
-fi
+pip install -e "$SCRIPT_DIR" -q || fail "Failed to install package"
+log_ok "Package installed"
 
 # ============================================================================
 # Configuration
@@ -244,133 +366,12 @@ mkdir -p "$MODEL_DIR"
 # Models
 # ============================================================================
 
-log_step "Downloading models (one-time)..."
+log_step "Preparing model directories..."
+log_info "No speech or text models are downloaded automatically in the lite build."
+log_info "Place your local Qwen and Gemma MLX model folders under ~/.whisper/models and configure their paths in Settings."
 
-# Transcription engine: only prepare the currently-selected one. Users who
-# switch engines later pay the download + warm-up on that switch's first call
-# (engines lazy-load). Warm-up compiles the MLX graph (kernels cached to disk);
-# it does not keep the model in RAM.
-ACTIVE_ENGINE=$("$VENV_DIR/bin/python3" -c "
-from whisper_voice.config import load_config
-print(load_config().transcription.engine)
-" 2>/dev/null || echo "parakeet_v3")
-
-case "$ACTIVE_ENGINE" in
-    parakeet_v3)
-        if HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-from parakeet_mlx import from_pretrained
-from_pretrained('mlx-community/parakeet-tdt-0.6b-v3')
-" 2>/dev/null; then
-            log_ok "Parakeet-TDT v3 model"
-        else
-            log_warn "Parakeet download failed (will retry on first use)"
-        fi
-
-        PARAKEET_WARM_SENTINEL="$MODEL_DIR/.parakeet_v3_warmed"
-        if [[ -f "$PARAKEET_WARM_SENTINEL" ]]; then
-            log_ok "Parakeet already warmed up"
-        else
-            log_info "Warming up Parakeet (compiling MLX graph, ~30s, one-time)..."
-            if HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-import numpy as np, tempfile, wave, os
-from parakeet_mlx import from_pretrained
-model = from_pretrained('mlx-community/parakeet-tdt-0.6b-v3')
-sr = int(model.preprocessor_config.sample_rate)
-silence = np.zeros(int(sr * 0.5), dtype=np.int16)
-with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
-    path = f.name
-try:
-    with wave.open(path, 'wb') as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(silence.tobytes())
-    model.transcribe(path)
-finally:
-    try: os.unlink(path)
-    except OSError: pass
-" 2>/dev/null; then
-                touch "$PARAKEET_WARM_SENTINEL"
-                log_ok "Parakeet warmed up"
-            else
-                log_warn "Parakeet warm-up failed (first transcription may be slower)"
-            fi
-        fi
-        ;;
-
-    qwen3_asr)
-        if HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-from qwen3_asr_mlx import Qwen3ASR
-Qwen3ASR.from_pretrained('mlx-community/Qwen3-ASR-1.7B-bf16')
-" 2>/dev/null; then
-            log_ok "Qwen3-ASR model"
-        else
-            log_warn "Qwen3-ASR download failed (will retry on first use)"
-        fi
-
-        QWEN_WARM_SENTINEL="$MODEL_DIR/.qwen3_warmed"
-        if [[ -f "$QWEN_WARM_SENTINEL" ]]; then
-            log_ok "Qwen3-ASR already warmed up"
-        else
-            log_info "Warming up Qwen3-ASR (compiling MLX graph, 60-120s, one-time)..."
-            if HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-from qwen3_asr_mlx import Qwen3ASR
-model = Qwen3ASR.from_pretrained('mlx-community/Qwen3-ASR-1.7B-bf16')
-model.warm_up()
-" 2>/dev/null; then
-                touch "$QWEN_WARM_SENTINEL"
-                log_ok "Qwen3-ASR warmed up"
-            else
-                log_warn "Warm-up failed (first transcription may be slower)"
-            fi
-        fi
-        ;;
-
-    whisperkit)
-        log_info "WhisperKit engine selected. Install 'whisperkit-cli' via Homebrew; models download on first run."
-        ;;
-
-    *)
-        log_warn "Unknown engine '$ACTIVE_ENGINE'. Model download skipped."
-        ;;
-esac
-
-# Text-to-Speech (Kokoro): only prepare when the user has TTS enabled. Off by
-# default to keep fresh installs lean (~170 MB model + spaCy dict). Run
-# `./setup.sh` again after enabling TTS in Settings to download the assets.
-TTS_ENABLED=$("$VENV_DIR/bin/python3" -c "
-from whisper_voice.config import load_config
-print('true' if load_config().tts.enabled else 'false')
-" 2>/dev/null || echo "false")
-
-# ffmpeg is a hard requirement for Parakeet-TDT (our default engine): its
-# audio loader shells out to `ffmpeg` for every transcribe call. Install
-# unconditionally so a fresh machine can transcribe immediately.
 if ! command -v ffmpeg &>/dev/null; then
-    brew install ffmpeg -q 2>/dev/null || log_warn "ffmpeg install failed (transcription will not work)"
-fi
-
-# espeak-ng is tiny and useful beyond TTS; install regardless so enabling TTS
-# later does not require another Homebrew run.
-if ! brew list espeak-ng &>/dev/null 2>&1; then
-    brew install espeak-ng -q 2>/dev/null || log_warn "espeak-ng install failed (TTS may not work)"
-fi
-
-if [ "$TTS_ENABLED" = "true" ]; then
-    # Skip the spaCy download when the model is already available; on re-runs it
-    # otherwise re-downloads unconditionally even though pip already has it.
-    if ! "$VENV_DIR/bin/python3" -c "import en_core_web_sm" 2>/dev/null; then
-        "$VENV_DIR/bin/python3" -m spacy download en_core_web_sm -q 2>/dev/null \
-            || log_warn "spacy model download failed (TTS may not work)"
-    fi
-
-    if HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-from kokoro_mlx import KokoroTTS
-KokoroTTS.from_pretrained('mlx-community/Kokoro-82M-bf16')
-" 2>/dev/null; then
-        log_ok "Kokoro TTS model"
-    else
-        log_warn "Kokoro download failed (will retry on first use)"
-    fi
-else
-    log_info "Text-to-speech is off. Turn it on in Settings -> Voice to download Kokoro (~170 MB)."
+    brew install ffmpeg -q 2>/dev/null || log_warn "ffmpeg install failed (some audio paths may not work)"
 fi
 
 # ============================================================================
@@ -380,16 +381,24 @@ fi
 log_step "Building UI..."
 
 SWIFT_UI_DIR="$SCRIPT_DIR/LocalWhisperUI"
-SWIFT_UI_DEST="$HOME/.whisper/LocalWhisperUI.app"
+SWIFT_UI_BUNDLE="$SCRIPT_DIR/dist/LocalWhisperUI.app"
+SWIFT_CACHE_ROOT="$HOME/.whisper/swift-build-cache"
+SWIFT_MODULE_CACHE="$SWIFT_CACHE_ROOT/module-cache"
+CLANG_MODULE_CACHE="$SWIFT_CACHE_ROOT/clang-cache"
+SWIFT_BUILD_HOME="$SWIFT_CACHE_ROOT/home"
 
 if [[ -d "$SWIFT_UI_DIR" ]]; then
     if ! command -v swift &> /dev/null; then
         log_warn "Swift not found. Service will run headless (rebuild later: wh build)"
     else
         cd "$SWIFT_UI_DIR"
+        mkdir -p "$SWIFT_MODULE_CACHE" "$CLANG_MODULE_CACHE" "$SWIFT_BUILD_HOME"
 
         SWIFT_BUILD_LOG=$(mktemp)
-        if swift build -c release >"$SWIFT_BUILD_LOG" 2>&1; then
+        if HOME="$SWIFT_BUILD_HOME" \
+           SWIFT_MODULECACHE_PATH="$SWIFT_MODULE_CACHE" \
+           CLANG_MODULE_CACHE_PATH="$CLANG_MODULE_CACHE" \
+           swift build -c release >"$SWIFT_BUILD_LOG" 2>&1; then
             # Surface compiler warnings even on success so they don't silently pile up.
             if grep -iq "warning:" "$SWIFT_BUILD_LOG"; then
                 log_warn "Swift build produced warnings:"
@@ -398,13 +407,13 @@ if [[ -d "$SWIFT_UI_DIR" ]]; then
             rm -f "$SWIFT_BUILD_LOG"
             SWIFT_BIN="$SWIFT_UI_DIR/.build/release/LocalWhisperUI"
             if [[ -f "$SWIFT_BIN" ]]; then
-                rm -rf "$SWIFT_UI_DEST"
-                APP_MACOS="$SWIFT_UI_DEST/Contents/MacOS"
-                APP_RES="$SWIFT_UI_DEST/Contents/Resources"
+                rm -rf "$SWIFT_UI_BUNDLE"
+                APP_MACOS="$SWIFT_UI_BUNDLE/Contents/MacOS"
+                APP_RES="$SWIFT_UI_BUNDLE/Contents/Resources"
                 mkdir -p "$APP_MACOS" "$APP_RES"
                 cp "$SWIFT_BIN" "$APP_MACOS/LocalWhisperUI"
 
-                cat > "$SWIFT_UI_DEST/Contents/Info.plist" <<'PLIST'
+                cat > "$SWIFT_UI_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -414,7 +423,9 @@ if [[ -d "$SWIFT_UI_DIR" ]]; then
     <key>CFBundleIdentifier</key>
     <string>com.local-whisper.ui</string>
     <key>CFBundleName</key>
-    <string>Local Whisper</string>
+    <string>Local Whisper UI</string>
+    <key>CFBundleDisplayName</key>
+    <string>Local Whisper UI</string>
     <key>CFBundleVersion</key>
     <string>1.6.1</string>
     <key>CFBundleShortVersionString</key>
@@ -433,8 +444,8 @@ if [[ -d "$SWIFT_UI_DIR" ]]; then
 </plist>
 PLIST
 
-                cp "$SCRIPT_DIR/src/whisper_voice/assets/LocalWhisper.icns" "$SWIFT_UI_DEST/Contents/Resources/AppIcon.icns"
-                log_ok "LocalWhisperUI built"
+                cp "$SCRIPT_DIR/src/whisper_voice/assets/LocalWhisper.icns" "$SWIFT_UI_BUNDLE/Contents/Resources/AppIcon.icns"
+                log_ok "LocalWhisperUI built at $SWIFT_UI_BUNDLE"
             else
                 log_warn "Build produced no binary. Service will run headless."
             fi
@@ -485,6 +496,13 @@ LOG_PATH="$HOME/.whisper/service.log"
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/.whisper"
 
 log_ok "Service prepared"
+
+# ============================================================================
+# Launcher App
+# ============================================================================
+
+log_step "Installing clickable app..."
+install_clickable_app
 
 # ============================================================================
 # Permissions
@@ -613,8 +631,7 @@ else
 fi
 echo ""
 echo -e "  ${BOLD}Usage:${NC} Double-tap ${YELLOW}Right Option (⌥)${NC} → speak → tap to stop"
-echo -e "  ${BOLD}TTS:${NC}   Select text → ${YELLOW}⌥T${NC} to hear it aloud"
-echo -e "  ${BOLD}CLI:${NC}   ${DIM}wh${NC} (manage service)  ${DIM}wh whisper \"text\"${NC} (speak)"
+echo -e "  ${BOLD}CLI:${NC}   ${DIM}wh${NC} (manage service)  ${DIM}wh transcribe FILE${NC} (file transcription)"
 echo ""
 echo -e "  ${DIM}Starts automatically at login. Run 'wh' in a new terminal.${NC}"
 echo ""
